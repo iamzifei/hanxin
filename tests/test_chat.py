@@ -270,3 +270,20 @@ def test_approved_turn_gets_a_one_use_ticket(tmp_path, monkeypatch):
 
 def test_guard_default_block_file_is_under_hanxin_home():
     assert str(guard.block_file()).startswith(str(config.home()))
+
+
+def test_protected_files_can_never_be_approved(tmp_path, monkeypatch):
+    payload = {"tool_name": "Read", "tool_input": {"file_path": "/u/.hanxin/config.json"}}
+    key = guard.block_key("Read", payload["tool_input"])
+    ticket = tmp_path / "t"
+    ticket.write_text("1")
+    r = run_hook(payload, {"HANXIN_APPROVED_KEY": key, "HANXIN_APPROVAL_FILE": str(ticket)}, tmp_path)
+    assert r.returncode == 2 and "can't be approved" in r.stderr
+    assert not (tmp_path / "block.json").exists() and ticket.exists()    # nothing recorded to approve
+
+
+def test_protected_files_follow_a_custom_hanxin_home(monkeypatch):
+    monkeypatch.setenv("HANXIN_HOME", "/opt/hx-test")
+    assert guard.check("Bash", {"command": "cat /opt/hx-test/config.json"})
+    assert guard.check("Read", {"file_path": "/opt/hx-test/state/tasks.db"})
+    assert guard.check("Read", {"file_path": "/opt/hx-test/state/uploads/a.jpg"}) is None

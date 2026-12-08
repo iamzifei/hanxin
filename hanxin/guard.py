@@ -53,8 +53,32 @@ def block_file() -> Path:
 
 # Han Xin's token, task ledger, notification store and approval records. Uploads, attachments
 # and the chat transcript under state/ stay readable (images the user sends live there).
-PROTECTED = (r"\.hanxin/(config\.json|pair\.html|state/(tasks\.db|events\.db|last_block\.json|approval"
-             r"|tasks/\d+/(last_block\.json|approval)))")
+PROTECTED_FILES = (r"(config\.json|pair\.html|state/(tasks\.db|events\.db|last_block\.json|approval"
+                   r"|tasks/\d+/(last_block\.json|approval)))")
+HARD_REASON = "touching Han Xin's own token, task ledger or approvals"
+
+
+def protected_pattern() -> str:
+    """Han Xin's files under the default ~/.hanxin and under HANXIN_HOME, wherever that is."""
+    homes = [r"\.hanxin/"]
+    if os.environ.get("HANXIN_HOME"):
+        homes.append(re.escape(os.environ["HANXIN_HOME"].rstrip("/")) + "/")
+    return "(" + "|".join(homes) + ")" + PROTECTED_FILES
+
+
+def hard_check(tool_name: str, tool_input: dict) -> str | None:
+    """Calls that are blocked and can NOT be approved: reading Han Xin's token, editing its
+    ledger or approval records, showing the pairing link, uninstalling. If the model could do
+    these, it could approve its own blocked actions; there is no Approve button for them."""
+    pattern = protected_pattern()
+    path = str(tool_input.get("file_path") or tool_input.get("path") or tool_input.get("notebook_path") or "")
+    if path and re.search(pattern, path):
+        return HARD_REASON
+    if tool_name == "Bash":
+        command = str(tool_input.get("command", ""))
+        if re.search(pattern, command) or re.search(r"\bhanxin\s+(pair|uninstall)\b", command):
+            return HARD_REASON
+    return None
 
 # (pattern, reason). Matched case-insensitively against the full Bash command.
 BASH_RULES: list = [
@@ -79,9 +103,6 @@ BASH_RULES: list = [
     (r"\brm\s+(-[a-zA-Z-]+\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(-[a-zA-Z-]+\s+)*[\"']?(/|~|\$HOME|\$\{HOME\})/?\*?[\"']?(\s|;|&|\||$)",
      "deleting the root or home folder"),
     (r"\bgh\s+api\b[^\n]*/merge\b", "merging a pull request"),
-    # Han Xin's own token, task ledger and approvals: only the user, through the app, may use them.
-    (PROTECTED, "touching Han Xin's own token or task ledger"),
-    (r"\bhanxin\s+(pair|uninstall)\b", "showing Han Xin's token / uninstalling Han Xin"),
 ]
 
 # MCP tools that send or publish on your behalf, by tool name (mcp__<server>__<tool>).
@@ -99,9 +120,9 @@ def check(tool_name: str, tool_input: dict) -> str | None:
     for pattern, reason in BLOCKED_TOOLS:
         if re.search(pattern, tool_name):
             return reason
-    path = str(tool_input.get("file_path") or tool_input.get("path") or tool_input.get("notebook_path") or "")
-    if path and re.search(PROTECTED, path):
-        return "touching Han Xin's own token or task ledger"
+    hard = hard_check(tool_name, tool_input)
+    if hard:
+        return hard
     if tool_name == "Bash":
         command = str(tool_input.get("command", ""))
         for pattern, reason in BASH_RULES:
@@ -152,6 +173,11 @@ def main() -> int:
     reason = check(tool_name, tool_input)
     if reason is None:
         return 0
+    if hard_check(tool_name, tool_input):
+        # Not recorded, so there is nothing to approve: no Approve button, no env key opens it.
+        print(f"Blocked by hanxin: {reason}. This can't be approved; Han Xin's own files are off limits. "
+              "Do not try another way.", file=sys.stderr)
+        return 2
     key = block_key(tool_name, tool_input)
     if os.environ.get(APPROVED_ENV) == key and use_ticket():
         return 0  # The user approved exactly this call from the phone (and it is now used up).
