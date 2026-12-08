@@ -260,7 +260,7 @@ def cmd_task(args) -> int:
             return 1
         print(f"Dispatched #{n}: {args.title}. The worker starts it within ~15 s and reports to the phone.")
     elif args.task_cmd == "list":
-        print(tk.format_list(ledger.active()))
+        print(tk.format_list(ledger.active(), cfg))
     elif args.task_cmd == "show":
         t = ledger.get(args.number)
         print(json.dumps(t, ensure_ascii=False, indent=2) if t else f"No task #{args.number}")

@@ -107,7 +107,7 @@ def test_checker_catches_what_swift_would_reject():
 
 @pytest.fixture
 def live(monkeypatch, tmp_path, claude_home):
-    cfg = {"lang": "en", "quiet_hours": ["00:00", "00:00"]}
+    cfg = {"language": "en", "quiet_hours": ["00:00", "00:00"]}
     ledger = tk.Ledger()
     chat = ch.Chat(cfg, ledger)
     monkeypatch.setattr(chat, "run_claude", lambda text, **kw: "Done.\n1. Ship\n2. Wait")

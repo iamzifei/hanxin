@@ -75,7 +75,7 @@ and `dev.jamesai.hanxin.worker`.
 Settings you may want to change in `config.json` (then `hanxin restart`):
 `workdir` (folder the main conversation runs in, default your home folder), `model`,
 `quiet_hours` (default 22:00–08:30: only urgent notifications), `max_parallel`,
-`lang` (`en` or `zh`, for the few messages the server writes itself), and `openai_api_key`
+`language` (`en`, `zh-Hans` or `zh-Hant`, set from macOS at install: the server's own messages and notifications), and `openai_api_key`
 (optional: lets the app read answers aloud with OpenAI's voice; without it the phone's own voice is used).
 
 ## Security model

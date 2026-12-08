@@ -175,7 +175,17 @@ def summary(task: dict) -> dict:
             "dir": task.get("dir") or "", "updated": task.get("updated")}
 
 
-def format_list(tasks: list[dict]) -> str:
+STATE_WORDS = {QUEUED: ("queued", "排队"), RUNNING: ("running", "进行中"), WAITING: ("waiting for you", "等你"),
+               DONE: ("done", "完成"), FAILED: ("failed", "失败")}
+
+
+def state_word(state: str, cfg: dict | None = None) -> str:
+    """A state as the user reads it ("等James" is a protocol value, never shown as is)."""
+    en, zh = STATE_WORDS.get(state, (state, state))
+    return config.t(cfg or {}, en, zh)
+
+
+def format_list(tasks: list[dict], cfg: dict | None = None) -> str:
     if not tasks:
-        return "No tasks running or waiting."
-    return "\n".join(f"#{t['number']} {t['state']} · {t['title']} ({t['dir']})" for t in tasks)
+        return config.t(cfg or {}, "No tasks running or waiting.", "现在没有在跑或等你的任务。")
+    return "\n".join(f"#{t['number']} {state_word(t['state'], cfg)} · {t['title']} ({t['dir']})" for t in tasks)

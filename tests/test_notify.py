@@ -130,9 +130,8 @@ def test_relay_pusher_sends_the_contract_body():
     assert nt.RelayPusher("https://r", opener=down).send("a", False, {}) == 0
 
 
-def test_placeholder_relay_means_push_off():
+def test_relay_override():
     import config
-    assert config.push_relay({}) == ""
     assert config.push_relay({"push_relay": "https://relay.example/"}) == "https://relay.example"
 
 
@@ -151,3 +150,55 @@ def test_text_helpers():
 ])
 def test_asks_user(text, asks):
     assert nt.asks_user(text) is asks
+
+
+def test_relay_bad_token_counts_as_gone_and_429_remembers_retry_after():
+    import io
+
+    def answer(status, body, headers=None):
+        def opener(req, timeout):
+            raise urllib.error.HTTPError(req.full_url, status, "x", headers or {}, io.BytesIO(json.dumps(body).encode()))
+        return opener
+    assert nt.RelayPusher("https://r", opener=answer(400, {"source": "apns", "status": 400, "reason": "BadDeviceToken"})).send("a", False, {}) == 410
+    assert nt.RelayPusher("https://r", opener=answer(400, {"error": "payload must be an object"})).send("a", False, {}) == 400
+    p = nt.RelayPusher("https://r", opener=answer(429, {"error": "rate limited"}, {"Retry-After": "120"}))
+    assert p.send("a", False, {}) == 429 and p.retry_after == 120
+
+
+def test_transient_failure_is_retried_once_later():
+    store = nt.EventStore()
+    store.add_device("dev", True)
+    pusher = FakePusher(status=503)
+    pusher.retry_after = 1
+    n = nt.Notifier(store, pusher, {"quiet_hours": ["00:00", "00:00"]}, log=lambda *_: None)
+    assert n.deliver("✅ #1 x", "e1") == "stored"
+    assert len(n.retry_timers) == 1
+    timer = n.retry_timers[0]
+    timer.cancel()
+    pusher.status = 200
+    timer.function(*timer.args)                    # run the retry now instead of waiting
+    assert len(pusher.sent) == 2 and store.recent()[0]["channel"] == "app"
+    pusher.status = 503
+    n.deliver("✅ #2 y", "e2")
+    n.retry_timers[-1].cancel()
+    n.retry_timers[-1].function(*n.retry_timers[-1].args)
+    assert len(n.retry_timers) == 1                 # the retry itself never schedules another
+
+
+def test_rejected_push_is_not_retried():
+    store = nt.EventStore()
+    store.add_device("dev", True)
+    n = nt.Notifier(store, FakePusher(status=413), {"quiet_hours": ["00:00", "00:00"]}, log=lambda *_: None)
+    n.deliver("x", "e1")
+    assert n.retry_timers == []
+
+
+def test_default_relay_is_the_live_one():
+    import config
+    assert config.push_relay({}) == "https://hanxin-push.agent-otp-api.workers.dev"
+    assert config.push_relay({"push_relay": "https://hanxin-push.REPLACE.workers.dev"}) == ""
+
+
+def test_headline_separator_follows_language():
+    assert nt.headline("✅ #1 a", "done", {"language": "en"}) == "✅ #1 a: done"
+    assert nt.headline("✅ #1 a", "好了", {"language": "zh-Hant"}) == "✅ #1 a：好了"

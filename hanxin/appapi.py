@@ -84,15 +84,28 @@ def summary(rows: list, task_rows: list, cfg: dict, now: float | None = None) ->
             waiting.append((name, ""))
         elif t.get("state") in (tk.QUEUED, tk.RUNNING):
             busy.append((name, ""))
+    # The prefixes "等你：" / "在办：" and the text "都办完了" are protocol values: the app
+    # recognises them and shows them in the reader's own language. Never translate them here.
     if waiting:
-        headline, lead = config.t(cfg, "Waiting: ", "等你：") + waiting[0][0][:30], waiting[0]
+        headline, lead = "等你：" + waiting[0][0][:30], waiting[0]
     elif busy:
-        headline, lead = config.t(cfg, "Working: ", "在办：") + busy[0][0][:30], busy[0]
+        headline, lead = "在办：" + busy[0][0][:30], busy[0]
     else:
-        headline, lead = config.t(cfg, "All done", "都办完了"), ("", "")
+        headline, lead = "都办完了", ("", "")
     detail = " ".join((lead[1] or "").split())[-80:].strip()
     return {"busy": len(busy), "waiting": len(waiting), "headline": headline, "detail": detail,
             "updatedAt": float(int(now or time.time()))}
+
+
+def readable_headline(headline: str, cfg: dict) -> str:
+    """The summary headline in the user's language, for text iOS shows as is (a push alert).
+    The app does the same for what it draws itself."""
+    if headline == "都办完了":
+        return config.t(cfg, "All done", "都办完了")
+    for prefix, en in (("等你：", "Waiting: "), ("在办：", "Working: ")):
+        if headline.startswith(prefix):
+            return config.t(cfg, en, prefix) + headline[len(prefix):]
+    return headline
 
 
 # ---------------------------------------------------------------------------
@@ -343,8 +356,8 @@ class ActivityPusher:
     starts while no activity runs -> start (at most once per 10 minutes).
     """
 
-    def __init__(self, store: notify.EventStore, pusher, log=print):
-        self.store, self.pusher, self.log = store, pusher, log
+    def __init__(self, store: notify.EventStore, pusher, log=print, cfg: dict | None = None):
+        self.store, self.pusher, self.log, self.cfg = store, pusher, log, cfg or {}
         self.refresh_lock = threading.Lock()     # one refresh at a time: no double "start"
         self.last = None
         self.last_start = 0.0
@@ -374,7 +387,7 @@ class ActivityPusher:
     def payload(event: str, state: dict, now: int, alert: dict | None = None) -> dict:
         aps: dict = {"timestamp": now, "event": event, "content-state": state}
         if event == "start":
-            aps.update({"attributes-type": ATTRIBUTES_TYPE, "attributes": {"name": "Han Xin"},
+            aps.update({"attributes-type": ATTRIBUTES_TYPE, "attributes": {"name": "韩信"},
                         "input-push-token": 1})
         if event == "end":
             aps["dismissal-date"] = now + 15 * 60
@@ -413,7 +426,7 @@ class ActivityPusher:
             starts = self.tokens("start")
             if not starts:
                 return "no-token"
-            alert = {"title": "Han Xin", "body": state["headline"]}
+            alert = {"title": config.t(self.cfg, "Han Xin", "韩信"), "body": readable_headline(state["headline"], self.cfg)}
             sent = [self._send(token, sandbox, self.payload("start", state, int(now), alert), 10)
                     for token, sandbox in starts]
             if not any(sent):

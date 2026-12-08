@@ -84,7 +84,7 @@ class HanXin:
         self.chat = chat or ch.Chat(cfg, self.ledger, log=log)
         self.notifier = notifier or nt.make_notifier(cfg, log=log)
         self.store = self.notifier.store
-        self.activity = aa.ActivityPusher(self.store, self.notifier.pusher, log=log)
+        self.activity = aa.ActivityPusher(self.store, self.notifier.pusher, log=log, cfg=cfg)
         self.machine = config.this_machine()
         self._troops = (0.0, [])
         self._troops_lock = threading.Lock()
@@ -130,7 +130,9 @@ class HanXin:
 
     # --- answers by push ---------------------------------------------------------
     def push_answer(self, answer: str) -> None:
-        self.notifier.deliver(nt.headline("💬 Han Xin", nt.first_sentence(answer) or "replied") + "\n\n" + answer[:300],
+        lead = "💬 " + config.t(self.cfg, "Han Xin", "韩信")
+        gist = nt.first_sentence(answer) or config.t(self.cfg, "replied", "回复了")
+        self.notifier.deliver(nt.headline(lead, gist, self.cfg) + "\n\n" + answer[:300],
                               tier="reply", meta={"kind": "chat"})
 
     def chat_async(self, text: str) -> None:

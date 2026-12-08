@@ -53,7 +53,7 @@ def test_reply_requeues_with_followup_but_not_while_running(ledger, tmp_path):
     assert t["state"] == tk.QUEUED and t["pending"] == "use plan A"
     assert "no task #9" in tk.reply(ledger, 9, "x")
     ledger.update(n, {"state": tk.WAITING})
-    assert "接着做了" in tk.reply(ledger, n, "x", {"lang": "zh"})
+    assert "接着做了" in tk.reply(ledger, n, "x", {"language": "zh-Hans"})
 
 
 def test_reply_approve_turns_pending_block_into_exact_key(ledger, tmp_path):
@@ -69,7 +69,7 @@ def test_reply_approve_turns_pending_block_into_exact_key(ledger, tmp_path):
 # --- worker helpers -------------------------------------------------------------
 
 def test_build_command_hooks_guard_and_resumes():
-    cmd = wk.build_command("/bin/claude", "do it", "", {"lang": "en"})
+    cmd = wk.build_command("/bin/claude", "do it", "", {"language": "en"})
     assert cmd[:3] == ["/bin/claude", "-p", "do it"] and "--settings" in cmd and "--resume" not in cmd
     assert "guard.py" in cmd[cmd.index("--settings") + 1]
     assert "【回报】" in cmd[cmd.index("--append-system-prompt") + 1]
@@ -252,7 +252,25 @@ def test_translated_labels_from_a_real_run_are_still_read():
     assert wk.report_gist(tk.DONE, text, None, {}) == "已创建 hello.txt。"
     assert wk.extract_todo(text) == ""
     assert wk.extract_todo("【回报】\n摘要：好了\n需要你做的：重启一下") == "重启一下"
-    assert "exactly as written" in wk.task_context({"lang": "zh"})
+    assert "write them exactly like this" in wk.task_context({"language": "zh-Hans"})
+
+
+def test_task_prompt_follows_the_language_and_keeps_markers():
+    for lang, label, name in (("en", "Summary:", "English"), ("zh-Hans", "结论:", "Simplified Chinese"),
+                              ("zh-Hant", "結論:", "Traditional Chinese")):
+        ctx = wk.task_context({"language": lang})
+        assert label in ctx and f"report in {name}" in ctx
+        assert "【回报】" in ctx and "【求助·🔴】" in ctx and "James" not in ctx
+    hant = "【回报】\n結論：修好了\n要你做的：無\n檔案：無"
+    assert wk.report_gist(tk.DONE, hant, None, {}) == "修好了" and wk.extract_todo(hant) == ""
+
+
+def test_report_headline_keeps_emoji_and_number_in_every_language():
+    for lang, sep in (("en", ": "), ("zh-Hans", "："), ("zh-Hant", "：")):
+        msg = wk.report_message(7, "Fix", tk.DONE, "【回报】\nSummary: ok", "", None, {"language": lang})
+        assert msg.startswith(f"✅ #7 Fix{sep}")
+    msg = wk.report_message(7, "Fix", tk.WAITING, "【求助·🔴】\n?", "", None, {"language": "zh-Hant"})
+    assert msg.startswith("🙋 #7 Fix：要你回話")
 
 
 def test_worker_start_failure_marks_failed_and_notifies(worker, tmp_path, monkeypatch):

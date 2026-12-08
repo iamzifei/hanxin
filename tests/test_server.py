@@ -22,7 +22,7 @@ from test_notify import FakePusher
 
 @pytest.fixture
 def api(monkeypatch):
-    cfg = {"lang": "en", "quiet_hours": ["00:00", "00:00"]}
+    cfg = {"language": "en", "quiet_hours": ["00:00", "00:00"]}
     ledger = tk.Ledger()
     store = nt.EventStore()
     pusher = FakePusher()
@@ -182,7 +182,7 @@ def test_troops_search_and_detail(api, claude_home, tmp_path):
     assert [t["session_id"] for t in data["troops"]] == [sid]
     t = data["troops"][0]
     assert t["mine"] is False and t["state"] == "waiting" and t["project"] == "proj" and t["title"] == "fix the parser"
-    assert data["summary"]["busy"] == 0 and data["summary"]["headline"] == "All done"
+    assert data["summary"]["busy"] == 0 and data["summary"]["headline"] == "都办完了"
     detail = js(call("GET", f"/api/troops/{sid}"))
     assert detail["session_id"] == sid and [x["role"] for x in detail["turns"]] == ["user", "assistant"]
     assert call("GET", "/api/troops/ffffffff-0000")[0] == 404
@@ -196,8 +196,12 @@ def test_summary_counts_background_tasks(tmp_path):
     rows = [{"mine": False, "state": "busy", "topic": "x", "last_text": ""}]
     tasks = [{"number": 2, "title": "Ship", "state": tk.RUNNING}, {"number": 3, "title": "Ask", "state": tk.WAITING}]
     s = aa.summary(rows, tasks, {}, now=100)
-    assert s == {"busy": 1, "waiting": 1, "headline": "Waiting: #3 Ask", "detail": "", "updatedAt": 100.0}
-    assert aa.summary([], [], {"lang": "zh"})["headline"] == "都办完了"
+    # "等你：" / "在办：" / "都办完了" are protocol values the app translates itself.
+    assert s == {"busy": 1, "waiting": 1, "headline": "等你：#3 Ask", "detail": "", "updatedAt": 100.0}
+    assert aa.summary([], [], {"language": "en"})["headline"] == "都办完了"
+    assert aa.summary([], [{"number": 2, "title": "Ship", "state": tk.RUNNING}], {})["headline"] == "在办：#2 Ship"
+    assert aa.readable_headline("等你：#3 Ask", {"language": "en"}) == "Waiting: #3 Ask"
+    assert aa.readable_headline("都办完了", {"language": "zh-Hant"}) == "都辦完了"
 
 
 def test_activity_tokens_and_live_activity_pushes(api):

@@ -64,7 +64,7 @@ Mac 的地址（有 Tailscale 用 Tailscale 的，否则用局域网地址）加
 日志 `~/.hanxin/logs`。launchd 服务：`dev.jamesai.hanxin.server`、`dev.jamesai.hanxin.worker`。
 
 `config.json` 里可以改的（改完 `hanxin restart`）：`workdir`（主对话在哪个目录跑，默认你的家目录）、
-`model`、`quiet_hours`（默认 22:00–08:30 只推紧急的）、`max_parallel`、`lang`（`en` 或 `zh`，
+`model`、`quiet_hours`（默认 22:00–08:30 只推紧急的）、`max_parallel`、`language`（`en`、`zh-Hans` 或 `zh-Hant`，安装时按 macOS 首选语言设好；
 服务端自己写的少量提示用哪种语言）、`openai_api_key`（可选：让 App 用 OpenAI 的声音朗读回答；不填就用手机自带的声音）。
 
 ## 安全

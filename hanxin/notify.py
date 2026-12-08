@@ -152,12 +152,14 @@ class EventStore:
 TITLE_MAX = 60      # one line on a lock screen / inbox row
 
 
-def headline(lead: str, gist: str) -> str:
-    """"<lead>: <gist>", cut to one readable line. Every notification's first line says what
-    happened or what is needed, so it can be acted on without opening it."""
-    room = max(10, TITLE_MAX - len(lead) - 2)
+def headline(lead: str, gist: str, cfg: dict | None = None) -> str:
+    """"<lead>: <gist>" ("<lead>：<gist>" in Chinese), cut to one readable line. Every
+    notification's first line says what happened or what is needed, so it can be acted on
+    without opening it. The lead keeps its tier emoji and "#N": the app sorts by them."""
+    sep = config.t(cfg or {}, ": ", "：")
+    room = max(10, TITLE_MAX - len(lead) - len(sep))
     gist = " ".join(gist.split())
-    return f"{lead}: {gist if len(gist) <= room else gist[:room - 1] + '…'}"
+    return f"{lead}{sep}{gist if len(gist) <= room else gist[:room - 1] + '…'}"
 
 
 def first_sentence(text: str) -> str:
@@ -241,7 +243,7 @@ def apns_payload(text: str, task: int | None, extras: dict | None = None) -> dic
     category for action buttons and the deep-link target the app opens on tap."""
     extras = dict(extras or {})
     lines = [ln for ln in text.strip().splitlines() if ln.strip()]
-    title = lines[0][:80] if lines else "Han Xin"
+    title = lines[0][:80] if lines else "韩信"
     body = " ".join(lines[1:])[:180] if len(lines) > 1 else ""
     opts = extras.get("options") or []
     if opts:                                   # the buttons only say "1" / "2": show the choices
@@ -261,13 +263,27 @@ def apns_payload(text: str, task: int | None, extras: dict | None = None) -> dic
 # Push relay
 # ---------------------------------------------------------------------------
 
+TRANSIENT = (0, 429, 500, 502, 503, 504)     # worth one more try later
+RETRY_DEFAULT_S = 60
+RETRY_MAX_S = 600
+
+
 class RelayPusher:
-    """Sends one alert through the hanxin push relay. Returns the HTTP status:
-    200 accepted, 410 the phone no longer has the app (forget its token), 0 network error."""
+    """Sends one push through the hanxin push relay (POST {relay}/v1/push).
+
+    The relay answers with APNs' own status when the answer came from Apple
+    ({"source": "apns", "status", "reason"}), or rejects the request itself (400 bad input,
+    413 payload over 4 KB, 429 rate limit with Retry-After). send() returns:
+      200  accepted;
+      410  this device token is dead: forget it (APNs 410 Unregistered, or 400 BadDeviceToken);
+      429 / 5xx / 0 (network)  transient: worth one retry later;
+      anything else  rejected, don't retry.
+    """
 
     def __init__(self, relay_url: str, opener=urllib.request.urlopen):
         self.url = relay_url.rstrip("/")
         self.opener = opener
+        self.retry_after = RETRY_DEFAULT_S     # from the last 429, in seconds
 
     @property
     def configured(self) -> bool:
@@ -293,7 +309,19 @@ class RelayPusher:
             with self.opener(req, timeout=20) as r:
                 return int(getattr(r, "status", 200))
         except urllib.error.HTTPError as e:
-            return int(e.code)
+            status = int(e.code)
+            try:
+                answer = json.loads(e.read().decode() or "{}")
+            except Exception:              # no body, or not JSON: only the status counts
+                answer = {}
+            if status == 400 and answer.get("reason") in ("BadDeviceToken", "DeviceTokenNotForTopic"):
+                return 410
+            if status == 429:
+                try:
+                    self.retry_after = int(e.headers.get("Retry-After") or RETRY_DEFAULT_S)
+                except (TypeError, ValueError, AttributeError):
+                    self.retry_after = RETRY_DEFAULT_S
+            return status
         except (urllib.error.URLError, OSError, ValueError):
             return 0
 
@@ -353,6 +381,7 @@ def digest_text(items: list[dict], cfg: dict) -> str:
 class Notifier:
     def __init__(self, store: EventStore, pusher, cfg: dict | None = None, log=print):
         self.store, self.pusher, self.cfg, self.log = store, pusher, cfg or {}, log
+        self.retry_timers: list = []           # pending one-time retries (tests can run them now)
         self.quiet = QuietHours(tuple(self.cfg.get("quiet_hours") or ("22:00", "08:30")))
 
     def deliver(self, text: str, event_id: str | None = None, task: int | None = None,
@@ -406,11 +435,12 @@ class Notifier:
             self.store.mark(i["id"], used)
         return "sent"
 
-    def _push(self, text: str, task: int | None, event_id: str, extras: dict | None = None) -> bool:
-        devices = self.store.devices()
+    def _push(self, text: str, task: int | None, event_id: str, extras: dict | None = None,
+              devices: list | None = None, retry: bool = True) -> bool:
+        devices = self.store.devices() if devices is None else devices
         if not (self.pusher and self.pusher.configured and devices):
             return False
-        ok = False
+        ok, again = False, []
         for token, sandbox in devices:
             try:
                 status = self.pusher.send(token, sandbox, apns_payload(text, task, extras), event_id)
@@ -419,11 +449,27 @@ class Notifier:
                 status = 0
             if status == 200:
                 ok = True
-            elif status == 410:                # app uninstalled: forget the token
+            elif status == 410:                # app uninstalled / token invalid: forget it
                 self.store.drop_device(token)
             else:
                 self.log(f"push status {status} for {token[:8]}…")
+                if status in TRANSIENT:
+                    again.append((token, sandbox))
+        if again and retry:
+            # One more try later (rate limit, relay or Apple hiccup); the event stays in the inbox either way.
+            delay = min(RETRY_MAX_S, max(1, int(getattr(self.pusher, "retry_after", RETRY_DEFAULT_S) or RETRY_DEFAULT_S)))
+            timer = threading.Timer(delay, self._retry, args=(text, task, event_id, extras, again))
+            timer.daemon = True
+            timer.start()
+            self.retry_timers = [t for t in self.retry_timers if t.is_alive()] + [timer]
         return ok
+
+    def _retry(self, text, task, event_id, extras, devices) -> None:
+        try:
+            if self._push(text, task, event_id, extras, devices=devices, retry=False):
+                self.store.mark(event_id, "app")
+        except Exception as e:
+            self.log(f"push retry failed: {e!r}")
 
 
 def make_notifier(cfg: dict, log=print) -> Notifier:

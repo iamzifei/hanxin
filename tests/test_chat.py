@@ -64,7 +64,7 @@ def test_guard_settings_hooks_this_guard_with_this_python():
 
 @pytest.fixture
 def chat():
-    return ch.Chat({"lang": "en"}, tk.Ledger())
+    return ch.Chat({"language": "en"}, tk.Ledger())
 
 
 def test_respond_streams_records_transcript_and_reports_block(chat, monkeypatch):
@@ -168,7 +168,7 @@ def test_clear_chat_refuses_during_a_turn(chat):
 
 
 def test_chinese_messages_when_lang_is_zh(monkeypatch):
-    c = ch.Chat({"lang": "zh"}, tk.Ledger())
+    c = ch.Chat({"language": "zh-Hans"}, tk.Ledger())
     assert "没有待批准" in c.respond("/批准")["answer"]
 
 

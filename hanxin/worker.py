@@ -50,14 +50,19 @@ def tasks_dir() -> Path:
     return config.state_dir() / "tasks"
 
 
+REPORT_LABELS = {
+    "en": ("Summary", "For you", "Files", "none"),
+    "zh-Hans": ("结论", "要你做的", "文件", "无"),
+    "zh-Hant": ("結論", "要你做的", "檔案", "無"),
+}
+
+
 def task_context(cfg: dict) -> str:
     """Appended to Claude Code's system prompt for every background task."""
-    zh = str(cfg.get("lang", "en")).startswith("zh")
-    labels = ("结论", "要你做的", "文件", "无") if zh else ("Summary", "For you", "Files", "none")
+    labels = REPORT_LABELS[config.language(cfg)]
     return f"""\
 You are a background task dispatched by Han Xin, working on this Mac while the user is away. \
-Do this one job, then stop; do not widen the scope. Write in the user's language \
-({'Chinese' if zh else 'the language of the task'}).
+Do this one job, then stop; do not widen the scope. Write your report in {config.language_name(cfg)}.
 - Follow this project's CLAUDE.md / AGENTS.md if present.
 - Do not publish or send anything, do not deploy to production, do not git push, do not delete, \
 do not spend money. When you reach such a step, stop and write what the user needs to do. A safety \
@@ -68,7 +73,7 @@ hook blocks these actions; if one is blocked, say so plainly, never work around 
   First line: exactly one tag: 【回报】 (done) / 【求助·🔴】 or 【求助·🟡】 (stuck: the user must \
 answer one question) / 【决策·🔴】 or 【决策·🟡】 (the user must pick an option: list them as \
 "1. ...", "2. ..." and give your recommendation). 🔴 interrupts the user now, 🟡 can wait; if \
-unsure use 🔴.
+unsure use 🔴. These tags are fixed markers: write them exactly like this whatever the language.
   {labels[0]}: one or two sentences
   {labels[1]}: what the user must do, or "{labels[3]}"
   {labels[2]}: full absolute paths of files worth opening (screenshots, reports), or "{labels[3]}"
@@ -124,7 +129,7 @@ def classify(text: str, ok: bool) -> str:
 # Labels the "what the user must do" line may carry (the prompt asks for the first or the
 # English one; models sometimes translate it, so the common variants are accepted too).
 TODO_LABELS = ("要你做的", "需要你做", "For you", "For the user", "To do", "TODO")
-NONE_WORDS = ("无", "没有", "none", "None", "nothing", "n/a", "N/A", "")
+NONE_WORDS = ("无", "無", "没有", "沒有", "none", "None", "nothing", "n/a", "N/A", "")
 
 
 def extract_todo(text: str) -> str:
@@ -145,7 +150,7 @@ def report_gist(state: str, text: str, blocked: dict | None, cfg: dict) -> str:
                 else config.t(cfg, "needs your answer", "要你回话"))
     if state == tk.FAILED:
         return config.t(cfg, "didn't finish, take a look", "没办成，要你看一眼")
-    m = re.search(r"^\s*(?:结论|摘要|总结|Summary)\s*[：:]\s*(.+)$", text, re.M)
+    m = re.search(r"^\s*(?:结论|結論|摘要|总结|總結|Summary)\s*[：:]\s*(.+)$", text, re.M)
     return m[1].strip() if m and m[1].strip() else config.t(cfg, "done", "办完了")
 
 
@@ -157,7 +162,7 @@ def report_message(number: int, title: str, state: str, text: str, note: str,
     if len(body) > REPORT_LIMIT:
         body = body[:REPORT_LIMIT] + config.t(cfg, f"\n…(cut; full text in the task's history on the Mac)",
                                               "\n…（太长截断了，全文在 Mac 上这个任务的 history.md）")
-    parts = [notify.headline(f"{icon} #{number} {title}", report_gist(state, text, blocked, cfg))]
+    parts = [notify.headline(f"{icon} #{number} {title}", report_gist(state, text, blocked, cfg), cfg)]
     if note:
         parts.append(note)
     if body:
@@ -233,7 +238,7 @@ def attachable(p: Path, root: str = "") -> bool:
     return True
 
 
-FILES_LINE = re.compile(r"^\s*(?:文件|Files?)\s*[:：](.*?)(?=^\s*(?:结论|摘要|总结|Summary|要你做的|需要你做的?|For you|To do)\s*[:：]|\Z)",
+FILES_LINE = re.compile(r"^\s*(?:文件|檔案|Files?)\s*[:：](.*?)(?=^\s*(?:结论|結論|摘要|总结|總結|Summary|要你做的|需要你做的?|For you|To do)\s*[:：]|\Z)",
                         re.MULTILINE | re.DOTALL)
 
 
@@ -442,7 +447,7 @@ class Worker:
                 self.ledger.update(t["number"], {"state": tk.FAILED, "result": config.t(
                     self.cfg, "Found not running when the worker restarted.", "worker 重启时发现它没在跑。")})
                 self.notify(notify.headline(f"❌ #{t['number']} {t.get('title', '')}",
-                                            config.t(self.cfg, "interrupted", "中断了，没办完"))
+                                            config.t(self.cfg, "interrupted", "中断了，没办完"), self.cfg)
                             + "\n\n" + config.t(self.cfg, f"Reply \"#{t['number']} start again\" to retry.",
                                                 f"要重来就回「#{t['number']} 重新做」。"), tier="info")
 
@@ -467,7 +472,7 @@ class Worker:
                 log(f"start #{task.get('number')} failed: {e!r}")
                 self.ledger.update(task["number"], {"state": tk.FAILED, "result": f"Could not start: {e}"[:3000]})
                 self.notify(notify.headline(f"❌ #{task['number']} {task.get('title', '')}",
-                                            config.t(self.cfg, "could not start", "没能启动"))
+                                            config.t(self.cfg, "could not start", "没能启动"), self.cfg)
                             + f"\n\n{str(e)[:300]}", key=f"task{task['number']}-start-{int(time.time())}", tier="info")
             busy_dirs.add(task.get("dir"))
             free -= 1

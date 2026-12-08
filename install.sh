@@ -95,11 +95,13 @@ rm -rf "$HX/app.old"
 # --- 3. config (kept when upgrading; token generated once) -------------------
 mkdir -p "$HX/state" "$HX/logs" "$HX/bin"
 chmod 700 "$HX"
-LANG_GUESS="en"
-if defaults read -g AppleLanguages 2>/dev/null | sed -n '2p' | grep -qi 'zh'; then LANG_GUESS="zh"; fi
-HANXIN_HOME="$HX" HX_PORT="$PORT" HX_CLAUDE="$CLAUDE" HX_LANG="$LANG_GUESS" "$PY" - <<'PY'
-import json, os, secrets
+# Language for the server's own messages: macOS's first preferred language
+# (zh-Hant / zh-TW / zh-HK -> zh-Hant, other zh -> zh-Hans, everything else -> en).
+HANXIN_HOME="$HX" HX_PORT="$PORT" HX_CLAUDE="$CLAUDE" "$PY" - <<'PY'
+import json, os, secrets, sys
 from pathlib import Path
+sys.path.insert(0, str(Path(os.environ["HANXIN_HOME"]) / "app" / "hanxin"))
+import config
 path = Path(os.environ["HANXIN_HOME"]) / "config.json"
 try:
     cfg = json.loads(path.read_text())
@@ -110,14 +112,16 @@ if not cfg.get("token"):
     cfg["token"] = secrets.token_urlsafe(32)
 if new:
     cfg["port"] = int(os.environ["HX_PORT"])
-    cfg["lang"] = os.environ["HX_LANG"]
     cfg.setdefault("workdir", "~")
+if cfg.get("language") not in config.LANGUAGES:     # new install, or an older config ("lang")
+    cfg["language"] = config.mac_language()
+cfg.pop("lang", None)
 cfg["claude_bin"] = os.environ["HX_CLAUDE"]      # refreshed on every install: it may have moved
 tmp = path.with_suffix(".tmp")
 tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
 tmp.chmod(0o600)
 tmp.replace(path)
-print("✓ Config " + ("created" if new else "kept") + f": {path}")
+print("✓ Config " + ("created" if new else "kept") + f": {path} (language: {cfg['language']})")
 PY
 PORT="$(HANXIN_HOME="$HX" "$PY" -c 'import json,os; print(json.load(open(os.environ["HANXIN_HOME"]+"/config.json")).get("port", 8790))')"
 

@@ -53,7 +53,7 @@ def test_task_cli_dispatch_list_show(tmp_path, capsys, monkeypatch):
     assert "Dispatched #1" in capsys.readouterr().out
     assert cli.main(["task", "dispatch", "--title", "x", "--dir", "/nope/nope", "--prompt", "p"]) == 1
     cli.main(["task", "list"])
-    assert "#1 排队 · Write hello" in capsys.readouterr().out
+    assert "#1 queued · Write hello" in capsys.readouterr().out
     cli.main(["task", "show", "1"])
     assert json.loads(capsys.readouterr().out)["prompt"] == "write hello.txt"
     assert tk.Ledger().get(1)["state"] == tk.QUEUED
@@ -96,3 +96,35 @@ def test_config_defaults_and_save_is_private():
     assert config.load()["token"] == "x"
     config.config_path().write_text("{broken")
     assert config.load()["token"] == ""
+
+
+def test_language_detection_and_traditional_messages():
+    assert [config.map_language(c) for c in ("zh-Hant-TW", "zh-TW", "zh-HK", "zh_Hant", "zh-Hans-CN", "zh", "en-AU", "ja", "")] == \
+        ["zh-Hant", "zh-Hant", "zh-Hant", "zh-Hant", "zh-Hans", "zh-Hans", "en", "en", "en"]
+    assert config.language({}) == "en" and config.language({"lang": "zh"}) == "zh-Hans"
+    assert config.language({"language": "zh-Hant"}) == "zh-Hant" and config.language({"language": "fr"}) == "en"
+    assert config.t({"language": "zh-Hant"}, "x", "这条处理时出错了，我记在日志里了。") == "這條處理時出錯了，我記在日誌裡了。"
+    assert config.mac_language() in config.LANGUAGES
+
+
+def test_no_simplified_left_in_traditional_messages():
+    """Every Chinese message the server writes, converted to Traditional, contains none of the
+    common simplified-only characters (a guard against new strings with unmapped characters)."""
+    import re
+    import glob
+    simplified_only = set("余划这个们来时对说过还没发后开关问题业务处报认识让请语码经结给计记论设访话详边连选钟错长队页韩头单写读从为两网线统态状层仅弃会阅钥并么应种类显灵体将库档终双")
+    zh_strings = []
+    for f in glob.glob(str(ROOT / "hanxin" / "*.py")):
+        src = Path(f).read_text()
+        zh_strings += re.findall(r'config\.t\([^,]+,\s*(?:f?"[^"]*"|\([^)]*\))\s*,\s*f?"([^"]*)"', src)
+    assert len(zh_strings) > 20
+    for zh in zh_strings:
+        left = set(config.to_hant(zh)) & simplified_only
+        assert not left, (zh, left)
+
+
+def test_task_states_are_shown_in_words_never_as_protocol_values():
+    rows = [{"number": 3, "state": tk.WAITING, "title": "t", "dir": "/x"}]
+    assert tk.format_list(rows, {"language": "en"}) == "#3 waiting for you · t (/x)"
+    assert tk.format_list(rows, {"language": "zh-Hans"}) == "#3 等你 · t (/x)"
+    assert "James" not in tk.format_list(rows, {"language": "zh-Hant"})

@@ -27,9 +27,10 @@ from pathlib import Path
 DEFAULT_PORT = 8790
 
 # The push relay forwards notifications to Apple (APNs) for every hanxin server, so no
-# user ever needs an Apple signing key. The real address is filled in by the maintainer;
-# while it still contains "REPLACE" push notifications are simply switched off.
-DEFAULT_PUSH_RELAY = "https://hanxin-push.REPLACE.workers.dev"
+# user ever needs an Apple signing key. It sees the notification text and the device token,
+# forwards them, and keeps neither. Override with "push_relay" in config.json; a URL that
+# contains "REPLACE" (or an empty override plus no default) switches push off.
+DEFAULT_PUSH_RELAY = "https://hanxin-push.agent-otp-api.workers.dev"
 
 
 # ---------------------------------------------------------------------------
@@ -74,7 +75,7 @@ DEFAULTS = {
     "workdir": "~",              # where the main conversation runs
     "claude_bin": "",            # absolute path of the `claude` CLI (launchd has a tiny PATH)
     "model": "",                 # empty = whatever Claude Code is set to
-    "lang": "en",                # language of the few messages the server writes itself
+    "language": "en",            # en | zh-Hans | zh-Hant: messages and notifications the server writes
     "push_relay": "",            # empty = DEFAULT_PUSH_RELAY
     "openai_api_key": "",        # optional: enables /api/tts (cloud voice); otherwise 404
     "quiet_hours": ["22:00", "08:30"],   # only urgent notifications in this window
@@ -117,9 +118,66 @@ def claude_bin(cfg: dict) -> str:
     return cfg.get("claude_bin") or shutil.which("claude") or "claude"
 
 
+LANGUAGES = ("en", "zh-Hans", "zh-Hant")
+
+# Simplified -> Traditional, for exactly the characters this server's own Chinese messages
+# use (generated with ICU's Hans-Hant transform, then checked by hand: 啟 not 啓).
+# Character-by-character is enough for these short, plain sentences.
+_S2T = str.maketrans(dict(pair for pair in (w.split(":") for w in (
+    "个:個 传:傳 关:關 内:內 决:決 刚:剛 别:別 办:辦 务:務 动:動 发:發 号:號 后:後 启:啟 图:圖 处:處 "
+    "复:復 对:對 帮:幫 废:廢 开:開 张:張 当:當 录:錄 总:總 执:執 扫:掃 报:報 拦:攔 换:換 攒:攢 断:斷 "
+    "无:無 时:時 机:機 杀:殺 条:條 来:來 样:樣 没:沒 满:滿 点:點 现:現 着:著 码:碼 经:經 结:結 给:給 "
+    "计:計 认:認 记:記 论:論 设:設 访:訪 话:話 详:詳 语:語 说:說 请:請 败:敗 轮:輪 输:輸 边:邊 过:過 "
+    "还:還 这:這 进:進 连:連 选:選 钟:鐘 钮:鈕 错:錯 长:長 问:問 队:隊 韩:韓 页:頁 摘:摘 档:檔 "
+    "库:庫 应:應 种:種 类:類 显:顯 签:簽 灵:靈 体:體 将:將 为:為 从:從 两:兩 写:寫 读:讀 让:讓 "
+    "钥:鑰 并:並 么:麼 们:們 会:會 阅:閱 签:簽 层:層 弃:棄 仅:僅 状:狀 态:態 统:統 线:線 网:網 "
+    "终:終 双:雙 头:頭 单:單 里:裡 志:誌 余:餘 划:劃").split())))
+
+
+def language(cfg: dict) -> str:
+    """The user's language: "en", "zh-Hans" or "zh-Hant" (older configs had "lang": "zh")."""
+    lang = str(cfg.get("language") or "")
+    if lang in LANGUAGES:
+        return lang
+    return "zh-Hans" if str(cfg.get("lang", "")).startswith("zh") else "en"
+
+
+def to_hant(text: str) -> str:
+    return text.translate(_S2T)
+
+
 def t(cfg: dict, en: str, zh: str) -> str:
-    """Pick the English or Chinese version of a message the server writes itself."""
-    return zh if str(cfg.get("lang", "en")).startswith("zh") else en
+    """A message the server writes itself, in the user's language. `zh` is written in
+    Simplified Chinese; Traditional is derived from it."""
+    lang = language(cfg)
+    if lang == "zh-Hans":
+        return zh
+    if lang == "zh-Hant":
+        return to_hant(zh)
+    return en
+
+
+def language_name(cfg: dict) -> str:
+    return {"en": "English", "zh-Hans": "Simplified Chinese", "zh-Hant": "Traditional Chinese"}[language(cfg)]
+
+
+def mac_language() -> str:
+    """macOS's first preferred language mapped to en / zh-Hans / zh-Hant."""
+    try:
+        out = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True,
+                             text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return "en"
+    return map_language(next((ln.strip(' ",()') for ln in out.splitlines() if ln.strip(' ",()')), ""))
+
+
+def map_language(code: str) -> str:
+    c = code.replace("_", "-").lower()
+    if c.startswith("zh-hant") or c.startswith("zh-tw") or c.startswith("zh-hk") or c.startswith("zh-mo"):
+        return "zh-Hant"
+    if c.startswith("zh"):
+        return "zh-Hans"
+    return "en"
 
 
 # ---------------------------------------------------------------------------

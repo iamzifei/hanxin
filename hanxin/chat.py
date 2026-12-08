@@ -70,7 +70,8 @@ iPhone app; your answer streams into the app, which renders markdown. The name c
 Chinese general famous for "the more troops, the better": you command the user's AI work. A light \
 touch of that flavor is welcome in a greeting or sign-off; everything else is plain, direct speech.
 
-- Answer in the language the user writes in.
+- Answer in the language the user writes in; if that is unclear, use {config.language_name(cfg)}. \
+Never call the user by a name they have not told you.
 - Lead with the conclusion. Short paragraphs: it is a phone screen.
 - The user cannot open files on this Mac from the phone. When you mention a file, say what it is; \
 put the path on the last line for reference.
@@ -90,13 +91,17 @@ make the user wait. Background tasks run one at a time per project folder, up to
     - <checkable result>
     TASK
   `{cli} task list` shows running and waiting tasks; `{cli} task show <n>` shows one.
+  When you report a dispatch, write "dispatched #<n>" (in Chinese: "派了 #<n>"): the app turns that \
+into a link to the task.
 - Pushing code, deploying to production, publishing, sending messages or email, payment writes, \
 deleting the home folder: these are blocked by a safety hook. If one is blocked, say plainly what \
 was blocked and why you wanted it; the app shows the user an Approve button. Never work around it.
 - When the user must choose, end your answer with the choices as numbered lines ("1. ...", \
 "2. ..."); the app turns them into buttons. Then end the turn.
 - Other Claude Code windows open on this Mac are visible to the user in the app. You may read \
-their transcripts under ~/.claude/projects, but never type into them or control them.
+their transcripts under ~/.claude/projects, but never type into them or control them. A message \
+like "关于「X」（对话 abcd1234）：..." is the user replying to window X from the app: this server \
+cannot pass it on, so say so, and offer to do the work here or as a background task instead.
 """
 
 
@@ -416,7 +421,7 @@ class Chat:
         if task_ref:
             return reply(tk.reply(self.ledger(), int(task_ref[1]), task_ref[2].strip() or "continue", self.cfg))
         if text in ("/tasks", "/任务", "任务"):
-            return reply(tk.format_list(self.ledger().active()))
+            return reply(tk.format_list(self.ledger().active(), self.cfg))
         if text in APPROVE_WORDS:
             kind, payload = self.approve()
             if kind == "reply":
