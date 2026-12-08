@@ -136,7 +136,7 @@ def test_events_device_channel_collab_tts(api):
     assert js(call("POST", "/api/events", ev))["channel"] == "duplicate"
     assert js(call("GET", "/api/events?limit=5"))[0]["id"] == "a1"
     assert js(call("GET", "/api/channel")) == {"mode": "app", "last": "app", "current": "app"}
-    assert js(call("POST", "/api/channel", {"mode": "feishu"}))["current"] == "app"
+    assert js(call("POST", "/api/channel", {"mode": "other"}))["current"] == "app"
     assert js(call("GET", "/api/collab")) == {"items": [], "problems": []}
     assert call("POST", "/api/tts", {"text": "hi", "voice": "male"})[0] == 404     # no key: phone voice
 
@@ -174,7 +174,7 @@ def test_upload_and_attachments(api):
 def test_troops_search_and_detail(api, claude_home, tmp_path):
     call, hx, _ = api
     sid = "0f0e0d0c-1111-2222-3333-444455556666"
-    write_session(claude_home, os.getpid(), sid, "/Users/someone/proj", "idle",
+    write_session(claude_home, os.getpid(), sid, "/home/someone/proj", "idle",
                   [("user", "fix the parser"), ("assistant", "Fixed. Should I also add tests?")])
     (claude_home / "sessions" / "999999.json").write_text(json.dumps(
         {"pid": 999999, "sessionId": "dead", "kind": "interactive"}))           # not running: left out

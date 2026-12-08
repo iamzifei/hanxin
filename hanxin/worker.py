@@ -72,6 +72,8 @@ unsure use 🔴.
   {labels[0]}: one or two sentences
   {labels[1]}: what the user must do, or "{labels[3]}"
   {labels[2]}: full absolute paths of files worth opening (screenshots, reports), or "{labels[3]}"
+  Keep the tag and these three labels exactly as written above, even if you write the rest in
+  another language: a program reads them.
 """
 
 
@@ -119,7 +121,9 @@ def classify(text: str, ok: bool) -> str:
     return tk.DONE
 
 
-TODO_LABELS = ("要你做的", "要 James 做的", "要James做的", "For you", "For the user")
+# Labels the "what the user must do" line may carry (the prompt asks for the first or the
+# English one; models sometimes translate it, so the common variants are accepted too).
+TODO_LABELS = ("要你做的", "需要你做", "For you", "For the user", "To do", "TODO")
 NONE_WORDS = ("无", "没有", "none", "None", "nothing", "n/a", "N/A", "")
 
 
@@ -141,7 +145,7 @@ def report_gist(state: str, text: str, blocked: dict | None, cfg: dict) -> str:
                 else config.t(cfg, "needs your answer", "要你回话"))
     if state == tk.FAILED:
         return config.t(cfg, "didn't finish, take a look", "没办成，要你看一眼")
-    m = re.search(r"^\s*(?:结论|Summary)\s*[：:]\s*(.+)$", text, re.M)
+    m = re.search(r"^\s*(?:结论|摘要|总结|Summary)\s*[：:]\s*(.+)$", text, re.M)
     return m[1].strip() if m and m[1].strip() else config.t(cfg, "done", "办完了")
 
 
@@ -229,7 +233,7 @@ def attachable(p: Path, root: str = "") -> bool:
     return True
 
 
-FILES_LINE = re.compile(r"^\s*(?:文件|Files?)\s*[:：](.*?)(?=^\s*(?:结论|Summary|要你做的|要 ?James ?做的|For you)\s*[:：]|\Z)",
+FILES_LINE = re.compile(r"^\s*(?:文件|Files?)\s*[:：](.*?)(?=^\s*(?:结论|摘要|总结|Summary|要你做的|需要你做的?|For you|To do)\s*[:：]|\Z)",
                         re.MULTILINE | re.DOTALL)
 
 

@@ -244,3 +244,12 @@ def test_worker_stores_report_attachments(worker, tmp_path, monkeypatch):
     wait_done(w, n)
     assert appapi.list_attachments(n) == [{"name": "shot.png", "size": 3, "kind": "image"}]
     assert "📎 1" in sent[-1][0]
+
+
+def test_translated_labels_from_a_real_run_are_still_read():
+    # Captured from a real task run (2026-12-09): the model translated the labels.
+    text = "【回报】\n摘要：已创建 hello.txt。\n需要你做：无\n文件：/tmp/x/hello.txt"
+    assert wk.report_gist(tk.DONE, text, None, {}) == "已创建 hello.txt。"
+    assert wk.extract_todo(text) == ""
+    assert wk.extract_todo("【回报】\n摘要：好了\n需要你做的：重启一下") == "重启一下"
+    assert "exactly as written" in wk.task_context({"lang": "zh"})
