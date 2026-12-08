@@ -20,6 +20,7 @@ import os
 import shutil
 import socket
 import subprocess
+import time
 import sys
 import urllib.request
 from pathlib import Path
@@ -239,6 +240,16 @@ def cmd_uninstall(args) -> int:
             (agents / f"{label}.plist").unlink()
         except FileNotFoundError:
             pass
+    # `bootout` only signals the processes; they write a last "stopped" line to their logs as they
+    # exit, which would recreate ~/.hanxin/logs after we delete it (seen 2026-12-09). Wait until
+    # launchd no longer knows either job (≤10 s), then delete, and once more for a straggler.
+    for _ in range(20):
+        if all(subprocess.run(["launchctl", "print", f"gui/{_uid()}/{label}"],
+                              capture_output=True).returncode != 0 for label in LABELS):
+            break
+        time.sleep(0.5)
+    shutil.rmtree(home, ignore_errors=True)
+    time.sleep(0.5)
     shutil.rmtree(home, ignore_errors=True)
     print("hanxin is uninstalled. Remove the server from the Han Xin app's settings too.")
     return 0
