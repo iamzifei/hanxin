@@ -112,10 +112,12 @@ def test_relay_pusher_sends_the_contract_body():
 
     def opener(req, timeout):
         seen["url"], seen["body"] = req.full_url, json.loads(req.data.decode())
+        seen["ua"] = req.get_header("User-agent")
         return Resp()
     p = nt.RelayPusher("https://relay.example/", opener=opener)
     assert p.send("abc", True, {"aps": {}}, "ev-1") == 200
     assert seen["url"] == "https://relay.example/v1/push"
+    assert seen["ua"] == "hanxin-server"          # Cloudflare blocks Python's default UA (403 / 1010)
     assert seen["body"] == {"device_token": "abc", "sandbox": True, "payload": {"aps": {}}, "collapse_id": "ev-1"}
     p.send("abc", False, {"aps": {}}, "x" * 100, push_type="liveactivity", priority=10)
     assert seen["body"]["push_type"] == "liveactivity" and seen["body"]["priority"] == 10

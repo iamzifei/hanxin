@@ -302,6 +302,8 @@ class RelayPusher:
         if cid:
             req_body["collapse_id"] = cid
         body = json.dumps(req_body, ensure_ascii=False).encode()
+        # The User-Agent matters: Cloudflare answers Python's default "Python-urllib/3.x" with
+        # 403 "error code: 1010" before the relay ever sees the request (tested 2026-12-09).
         req = urllib.request.Request(self.url + "/v1/push", data=body, method="POST",
                                      headers={"Content-Type": "application/json",
                                               "User-Agent": "hanxin-server"})
