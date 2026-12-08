@@ -19,6 +19,10 @@
 #            HANXIN_PYTHON=<path>  use another python3 (default /usr/bin/python3)
 set -euo pipefail
 
+# Everything is inside main(), called on the last line: if the download is cut off half-way
+# under `curl | bash`, nothing runs. Commands that could read stdin get </dev/null, because
+# under `curl | bash` stdin is the rest of this script.
+main() {
 REPO="iamzifei/hanxin"
 HX="${HANXIN_HOME:-$HOME/.hanxin}"
 PY="${HANXIN_PYTHON:-/usr/bin/python3}"
@@ -55,7 +59,7 @@ for c in "$HOME/.local/bin/claude" "$HOME/.claude/local/claude" /opt/homebrew/bi
 done
 [ -n "$CLAUDE" ] || fail "Claude Code is not installed: install it (https://claude.com/claude-code), open it once, then run this command again."
 
-AUTH="$("$CLAUDE" auth status --json 2>/dev/null || true)"
+AUTH="$("$CLAUDE" auth status --json </dev/null 2>/dev/null || true)"
 if [ -z "$AUTH" ]; then
   say "! Could not check the Claude Code sign-in (older version?). If replies never come, run  claude  once and sign in."
 elif ! printf '%s' "$AUTH" | "$PY" -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("loggedIn") else 1)' 2>/dev/null; then
@@ -156,12 +160,18 @@ if [ "$LAUNCHD" = "1" ]; then
 </dict>
 </plist>
 EOF
-    launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
-    launchctl bootstrap "gui/$(id -u)" "$plist" || fail "macOS refused to start $label. Run  launchctl bootstrap gui/\$(id -u) $plist  to see why."
+    launchctl bootout "gui/$(id -u)/$label" </dev/null >/dev/null 2>&1 || true
+    # bootout finishes in the background: retry bootstrap for a few seconds on upgrades.
+    started=0
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      if launchctl bootstrap "gui/$(id -u)" "$plist" </dev/null >/dev/null 2>&1; then started=1; break; fi
+      sleep 0.5
+    done
+    [ "$started" = "1" ] || fail "macOS refused to start $label. Run  launchctl bootstrap gui/\$(id -u) $plist  to see why."
   done
   ok=0
   for _ in $(seq 1 20); do
-    if curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then ok=1; break; fi
+    if curl -fsS "http://127.0.0.1:$PORT/api/health" </dev/null >/dev/null 2>&1; then ok=1; break; fi
     sleep 0.5
   done
   [ "$ok" = "1" ] || fail "The server did not start. See  $HX/logs/server.launchd.log  (port $PORT may be in use)."
@@ -172,6 +182,9 @@ fi
 
 # --- 5. pair ------------------------------------------------------------------
 say ""
-"$HX/bin/hanxin" pair $OPEN_FLAG
+"$HX/bin/hanxin" pair $OPEN_FLAG </dev/null
 say ""
 say "Commands: $HX/bin/hanxin status | logs | restart | pair | uninstall"
+}
+
+main "$@"

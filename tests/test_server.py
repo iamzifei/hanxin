@@ -214,3 +214,11 @@ def test_activity_tokens_and_live_activity_pushes(api):
     assert act.refresh(waiting, now=1002) == "update" and pusher.sent[-1]["payload"]["aps"]["event"] == "update"
     done = {**busy, "busy": 0, "headline": "All done"}
     assert act.refresh(done, now=1003) == "end" and act.tokens("update") == []
+
+
+def test_malformed_bodies_get_400_not_a_dead_connection(api):
+    call, hx, _ = api
+    assert call("POST", "/api/events", {"text": 5})[0] == 400
+    assert call("POST", "/api/events", {"text": "ok", "actions": "nope", "id": 3})[0] == 200
+    assert call("POST", "/api/tasks/1/reply", {"text": ["x"]})[0] in (200, 400)
+    assert call("POST", "/api/chat/async", {"text": 7})[0] in (202, 400)

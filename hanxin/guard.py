@@ -17,7 +17,9 @@ to do. Exit code 0 lets the call through.
 
 Approval: the blocked call is written to HANXIN_BLOCK_FILE. When you tap "Approve"
 in the app (or send "/approve"), hanxin runs the next turn with HANXIN_APPROVED_KEY
-set to exactly that call; only that identical call passes, once.
+set to exactly that call and a one-use ticket file (HANXIN_APPROVAL_FILE); only that
+identical call passes, and only once. The model itself cannot approve: reading Han Xin's
+token or editing its task ledger is blocked here too.
 
 This is a speed bump, not a sandbox: a determined command can be rewritten to dodge
 a regex. It stops honest mistakes and prompt-injected commands that use the obvious forms.
@@ -34,6 +36,9 @@ import time
 from pathlib import Path
 
 APPROVED_ENV = "HANXIN_APPROVED_KEY"
+# One-use ticket: the approved call passes only while this file exists, and passing deletes
+# it. So the same call retried later in the turn is blocked again ("once" really means once).
+APPROVAL_FILE_ENV = "HANXIN_APPROVAL_FILE"
 BLOCK_FILE_ENV = "HANXIN_BLOCK_FILE"
 
 
@@ -45,6 +50,11 @@ def block_file() -> Path:
     home = Path(os.environ.get("HANXIN_HOME") or (Path.home() / ".hanxin")).expanduser()
     return home / "state" / "last_block.json"
 
+
+# Han Xin's token, task ledger, notification store and approval records. Uploads, attachments
+# and the chat transcript under state/ stay readable (images the user sends live there).
+PROTECTED = (r"\.hanxin/(config\.json|pair\.html|state/(tasks\.db|events\.db|last_block\.json|approval"
+             r"|tasks/\d+/(last_block\.json|approval)))")
 
 # (pattern, reason). Matched case-insensitively against the full Bash command.
 BASH_RULES: list = [
@@ -63,9 +73,15 @@ BASH_RULES: list = [
     (r"\bcargo\s+publish\b", "publishing a crate"),
     (r"api\.sendgrid\.com/v3/mail/send", "sending email (SendGrid)"),
     (r"api\.resend\.com/emails", "sending email (Resend)"),
-    (r"\bcurl\b[^\n]*api\.stripe\.com[^\n]*(-X\s*(POST|DELETE)|\s-d\s|--data)", "Stripe write"),
+    (r"\bcurl\b(?=[^\n]*api\.stripe\.com)(?=[^\n]*(-X\s*(POST|DELETE)|--request\s+(POST|DELETE)|\s-d\s|--data))",
+     "Stripe write"),
     (r"\bstripe\b\s+[^\n]*\b(create|update|delete|refund|cancel)\b", "Stripe CLI write"),
-    (r"\brm\s+-[a-z]*r[a-z]*\s+(/|~|\$HOME)(\s|/?$)", "deleting the root or home folder"),
+    (r"\brm\s+(-[a-zA-Z-]+\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(-[a-zA-Z-]+\s+)*[\"']?(/|~|\$HOME|\$\{HOME\})/?\*?[\"']?(\s|;|&|\||$)",
+     "deleting the root or home folder"),
+    (r"\bgh\s+api\b[^\n]*/merge\b", "merging a pull request"),
+    # Han Xin's own token, task ledger and approvals: only the user, through the app, may use them.
+    (PROTECTED, "touching Han Xin's own token or task ledger"),
+    (r"\bhanxin\s+(pair|uninstall)\b", "showing Han Xin's token / uninstalling Han Xin"),
 ]
 
 # MCP tools that send or publish on your behalf, by tool name (mcp__<server>__<tool>).
@@ -83,6 +99,9 @@ def check(tool_name: str, tool_input: dict) -> str | None:
     for pattern, reason in BLOCKED_TOOLS:
         if re.search(pattern, tool_name):
             return reason
+    path = str(tool_input.get("file_path") or tool_input.get("path") or tool_input.get("notebook_path") or "")
+    if path and re.search(PROTECTED, path):
+        return "touching Han Xin's own token or task ledger"
     if tool_name == "Bash":
         command = str(tool_input.get("command", ""))
         for pattern, reason in BASH_RULES:
@@ -109,6 +128,18 @@ def record_block(reason: str, key: str, source: str, path: Path | None = None) -
                                ensure_ascii=False))
 
 
+def use_ticket() -> bool:
+    """Consume the one-use approval ticket. True if it was there (this call may pass)."""
+    ticket = os.environ.get(APPROVAL_FILE_ENV)
+    if not ticket:
+        return False
+    try:
+        os.unlink(ticket)          # atomic: of two racing calls only one succeeds
+        return True
+    except OSError:
+        return False
+
+
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
@@ -122,9 +153,12 @@ def main() -> int:
     if reason is None:
         return 0
     key = block_key(tool_name, tool_input)
-    if os.environ.get(APPROVED_ENV) == key:
-        return 0  # The user approved exactly this call from the phone.
-    record_block(reason, key, "claude")
+    if os.environ.get(APPROVED_ENV) == key and use_ticket():
+        return 0  # The user approved exactly this call from the phone (and it is now used up).
+    try:
+        record_block(reason, key, "claude")
+    except OSError:
+        pass       # never fail open: without the record it cannot be approved, but it is blocked
     print(f"Blocked by hanxin: {reason}. This kind of action needs the user's own approval. "
           "Do not work around it with a different command: stop, tell the user exactly what you "
           "wanted to run and why. They can approve this exact call from the hanxin app.",
@@ -133,4 +167,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except Exception as e:      # a crash must never let a call through: exit 2 blocks it
+        print(f"hanxin guard error ({e!r}); blocked to be safe.", file=sys.stderr)
+        sys.exit(2)

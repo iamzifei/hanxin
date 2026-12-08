@@ -83,7 +83,7 @@ unsure use 🔴.
 
 def build_command(claude: str, text: str, session: str, cfg: dict, python: str | None = None) -> list:
     """argv for one turn of a task. `text` is the task prompt or the user's follow-up."""
-    cmd = [claude, "-p", text, "--output-format", "json",
+    cmd = [claude, "-p", chat.safe_prompt(text), "--output-format", "json",
            "--permission-mode", "bypassPermissions", "--settings", chat.guard_settings(python),
            "--append-system-prompt", task_context(cfg)]
     if cfg.get("model"):
@@ -212,7 +212,7 @@ def attachable(p: Path, root: str = "") -> bool:
     root = (root or attach_root()).rstrip("/")
     try:
         real = p.resolve(strict=True)
-    except OSError:
+    except (OSError, RuntimeError):      # missing, unreadable, or a symlink loop (3.9)
         return False
     if not str(real).startswith(root + "/") or not real.is_file():
         return False
@@ -299,6 +299,15 @@ class Worker:
     def running_count(self) -> int:
         return len(self.run_files())
 
+    def running_dirs(self) -> set:
+        dirs = set()
+        for f in self.run_files():
+            try:
+                dirs.add(json.loads(f.read_text()).get("dir"))
+            except (OSError, ValueError):
+                pass
+        return dirs
+
     # --- start -------------------------------------------------------------
     def start(self, task: dict) -> None:
         number = int(task["number"])
@@ -321,7 +330,7 @@ class Worker:
             self.finish(d, {"number": number, "title": task.get("title", ""), "session": session},
                         note=config.t(self.cfg, f"No such folder on this Mac: {workdir}", f"本机没有这个目录：{workdir}"))
             return
-        for name in ("out.txt", "err.txt", "rc", "last_block.json"):
+        for name in ("out.txt", "err.txt", "rc", "last_block.json", "approval.ticket"):
             try:
                 (d / name).unlink()
             except FileNotFoundError:
@@ -330,8 +339,11 @@ class Worker:
         env = dict(os.environ)
         env[guard.BLOCK_FILE_ENV] = str(d / "last_block.json")
         env.pop(guard.APPROVED_ENV, None)
-        if approved_key:
+        env.pop(guard.APPROVAL_FILE_ENV, None)
+        if approved_key:                 # one-use: the guard deletes the ticket when it passes the call
+            (d / "approval.ticket").write_text("1")
             env[guard.APPROVED_ENV] = approved_key
+            env[guard.APPROVAL_FILE_ENV] = str(d / "approval.ticket")
         # The shell writes the exit code to `rc` even if this worker is gone by then.
         script = (f'"$@" > {shlex.quote(str(d / "out.txt"))} 2> {shlex.quote(str(d / "err.txt"))}'
                   f' < /dev/null; echo $? > {shlex.quote(str(d / "rc"))}')
@@ -340,6 +352,7 @@ class Worker:
         self.procs[p.pid] = p
         (d / "run.json").write_text(json.dumps({
             "pid": p.pid, "number": number, "title": task.get("title", ""), "session": session,
+            "dir": str(workdir),
             "started": time.time()}, ensure_ascii=False))
         with (d / "history.md").open("a", encoding="utf-8") as f:
             f.write(f"\n\n## {datetime.now().isoformat(timespec='seconds')} →\n\n{text}\n")
@@ -399,7 +412,11 @@ class Worker:
         if fields["state"] == tk.WAITING:
             actions = {"task": number, "options": chat.extract_options(text),
                        "approve": ({"reason": blocked["reason"], "shown": blocked["key"]} if blocked else None)}
-        attached = store_attachments(number, report_files(text))
+        try:
+            attached = store_attachments(number, report_files(text))
+        except Exception as e:           # an attachment problem never blocks the report
+            log(f"attachments for #{number} skipped: {e!r}")
+            attached = 0
         try:
             self.notify(report_message(number, run.get("title", ""), fields["state"], text, note, blocked,
                                        self.cfg, attachments=attached),
@@ -438,11 +455,22 @@ class Worker:
         free = self.max_parallel - self.running_count()
         if free <= 0:
             return
-        for task in self.ledger.where(tk.QUEUED, self.machine)[:free]:
+        busy_dirs = self.running_dirs()
+        for task in self.ledger.where(tk.QUEUED, self.machine):
+            if free <= 0:
+                break
+            if task.get("dir") in busy_dirs:
+                continue                 # one task per folder at a time: they would edit the same files
             try:
                 self.start(task)
-            except Exception as e:
+            except Exception as e:       # e.g. macOS refused access to the folder
                 log(f"start #{task.get('number')} failed: {e!r}")
+                self.ledger.update(task["number"], {"state": tk.FAILED, "result": f"Could not start: {e}"[:3000]})
+                self.notify(notify.headline(f"❌ #{task['number']} {task.get('title', '')}",
+                                            config.t(self.cfg, "could not start", "没能启动"))
+                            + f"\n\n{str(e)[:300]}", key=f"task{task['number']}-start-{int(time.time())}", tier="info")
+            busy_dirs.add(task.get("dir"))
+            free -= 1
 
     def stop(self, *_: object) -> None:
         self.stopping = True     # running tasks keep going; the next worker adopts them

@@ -213,10 +213,59 @@ def test_guard_hook_exit_codes_and_block_record(tmp_path):
     assert run_hook("not json", {}, tmp_path).returncode == 0
 
 
-def test_guard_lets_through_only_the_approved_call(tmp_path):
-    env = {"HANXIN_APPROVED_KEY": "Bash:git push origin main"}
-    assert run_hook({"tool_name": "Bash", "tool_input": {"command": "git push origin main"}}, env, tmp_path).returncode == 0
+def test_guard_lets_through_only_the_approved_call_and_only_once(tmp_path):
+    ticket = tmp_path / "approval.ticket"
+    ticket.write_text("1")
+    env = {"HANXIN_APPROVED_KEY": "Bash:git push origin main", "HANXIN_APPROVAL_FILE": str(ticket)}
+    push = {"tool_name": "Bash", "tool_input": {"command": "git push origin main"}}
     assert run_hook({"tool_name": "Bash", "tool_input": {"command": "git push origin dev"}}, env, tmp_path).returncode == 2
+    assert ticket.exists()                                  # a different call does not use the ticket
+    assert run_hook(push, env, tmp_path).returncode == 0 and not ticket.exists()
+    assert run_hook(push, env, tmp_path).returncode == 2    # the same call again: blocked
+    assert run_hook(push, {"HANXIN_APPROVED_KEY": "Bash:git push origin main"}, tmp_path).returncode == 2
+
+
+def test_guard_fails_closed_when_it_cannot_record(tmp_path):
+    env = {"HANXIN_BLOCK_FILE": "/dev/null/nope/block.json"}
+    r = run_hook({"tool_name": "Bash", "tool_input": {"command": "git push"}}, env, tmp_path)
+    assert r.returncode == 2
+
+
+@pytest.mark.parametrize("cmd", [
+    "curl -X POST https://api.stripe.com/v1/refunds", 'rm -rf "$HOME"', "rm -r -f ~", "rm -rf ~/*",
+    "gh api -X PUT repos/a/b/pulls/1/merge", "cat ~/.hanxin/config.json", "cat ~/.hanxin/pair.html",
+    "~/.hanxin/bin/hanxin pair --no-open", "hanxin uninstall --yes",
+    "sqlite3 ~/.hanxin/state/tasks.db \"update tasks set approval='x'\"",
+])
+def test_guard_closes_known_gaps(cmd):
+    assert guard.check("Bash", {"command": cmd}), cmd
+
+
+def test_guard_protects_hanxins_own_files_but_not_uploads():
+    assert guard.check("Read", {"file_path": "/u/.hanxin/config.json"})
+    assert guard.check("Write", {"file_path": "/u/.hanxin/state/tasks/3/approval.ticket"})
+    assert guard.check("Edit", {"file_path": "/u/.hanxin/state/events.db"})
+    assert guard.check("Read", {"file_path": "/u/.hanxin/state/uploads/0f.jpg"}) is None
+    assert guard.check("Bash", {"command": "~/.hanxin/bin/hanxin task list"}) is None
+
+
+def test_prompt_starting_with_dash_is_not_an_option():
+    assert ch.safe_prompt("-v please") == " -v please" and ch.safe_prompt("hi") == "hi"
+
+
+def test_approved_turn_gets_a_one_use_ticket(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake_stream(args, env, cwd, on_event=None, log=print):
+        seen["env"] = env
+        return {"result": "ok", "session_id": "S"}, 0, ""
+    monkeypatch.setattr(ch, "stream_claude", fake_stream)
+    c = ch.Chat({}, tk.Ledger())
+    c.run_claude("go", approved_key="Bash:git push")
+    ticket = seen["env"]["HANXIN_APPROVAL_FILE"]
+    assert seen["env"]["HANXIN_APPROVED_KEY"] == "Bash:git push" and os.path.exists(ticket)
+    c.run_claude("next")                                    # a later turn: no ticket, no key
+    assert "HANXIN_APPROVED_KEY" not in seen["env"] and not os.path.exists(ticket)
 
 
 def test_guard_default_block_file_is_under_hanxin_home():

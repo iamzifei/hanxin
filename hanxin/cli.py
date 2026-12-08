@@ -216,7 +216,9 @@ def cmd_restart(args) -> int:
 def cmd_uninstall(args) -> int:
     home = config.home().resolve()
     # Never delete something that is not clearly a hanxin folder.
-    if home in (Path("/"), Path.home().resolve()) or not ((home / "config.json").exists() or (home / "app").exists()):
+    looks_like_hanxin = (home / "app" / "hanxin" / "server.py").exists() or (
+        home.name == ".hanxin" and (home / "config.json").exists())
+    if home in (Path("/"), Path.home().resolve()) or not looks_like_hanxin:
         print(f"{home} does not look like a hanxin folder; not deleting it.", file=sys.stderr)
         return 1
     if not args.yes:
@@ -263,6 +265,10 @@ def cmd_task(args) -> int:
         t = ledger.get(args.number)
         print(json.dumps(t, ensure_ascii=False, indent=2) if t else f"No task #{args.number}")
     elif args.task_cmd == "reply":
+        if args.text.strip() in tk.APPROVE_WORDS:
+            # Approvals come only from the user, in the app: the model may run this tool.
+            print("Approvals can only be given in the Han Xin app.", file=sys.stderr)
+            return 1
         print(tk.reply(ledger, args.number, args.text, cfg))
     return 0
 

@@ -79,7 +79,7 @@ put the path on the last line for reference.
 them with the Read tool.
 - Work that takes more than a few minutes (changing code, long research, several things in \
 parallel): dispatch it as a background task, tell the user its number, and end the turn. Do not \
-make the user wait. Background tasks run one at a time per project folder you give, up to \
+make the user wait. Background tasks run one at a time per project folder, up to \
 {int(cfg.get("max_parallel") or 3)} at once, and report to the phone themselves:
     {cli} task dispatch --title "<one line the user will read>" --dir <absolute project folder> <<'TASK'
     ## Task
@@ -206,6 +206,11 @@ def stream_claude(args: list, env: dict, cwd: Path, on_event=None, log=print):
     return result, rc, "".join(errbuf)
 
 
+def safe_prompt(text: str) -> str:
+    """A prompt that starts with "-" would be read by the CLI as an option: indent it."""
+    return " " + text if text.startswith("-") else text
+
+
 OPTION_LINE = re.compile(r"^\s*(?:\*\*)?(\d)[.、)）]\s*(.+)$")
 
 
@@ -278,13 +283,22 @@ class Chat:
         env = dict(os.environ)
         env[guard.BLOCK_FILE_ENV] = str(block_file())
         env.pop(guard.APPROVED_ENV, None)
+        env.pop(guard.APPROVAL_FILE_ENV, None)
+        ticket = config.state_dir() / "approval.ticket"
+        try:
+            ticket.unlink()            # an unused ticket from an earlier turn never carries over
+        except FileNotFoundError:
+            pass
         if approved_key:
+            ticket.parent.mkdir(parents=True, exist_ok=True)
+            ticket.write_text("1")
             env[guard.APPROVED_ENV] = approved_key
+            env[guard.APPROVAL_FILE_ENV] = str(ticket)
         cwd = config.workdir(self.cfg)
         for attempt in ("resume", "fresh"):
             if attempt == "resume" and not session:
                 continue                 # no session yet: go straight to fresh
-            args = [self.claude, "-p", text, "--output-format", "stream-json", "--verbose",
+            args = [self.claude, "-p", safe_prompt(text), "--output-format", "stream-json", "--verbose",
                     "--include-partial-messages", "--permission-mode", mode,
                     "--settings", guard_settings(), "--append-system-prompt", context or system_prompt(self.cfg)]
             if model:

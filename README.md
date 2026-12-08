@@ -92,7 +92,8 @@ Settings you may want to change in `config.json` (then `hanxin restart`):
   Firebase, Fly), publishing packages, sending email/messages through tools, Stripe writes and
   `rm -rf ~`. A blocked action shows an Approve button in the app; approving lets through exactly
   that one call, once, within an hour. Approvals are never accepted from spoken input or from a
-  lock-screen reply. The guard is a speed bump, not a sandbox: a determined command can dodge a
+  lock-screen reply, and the guard stops Claude Code from reading Han Xin's own token,
+  task ledger or pairing page, so it cannot approve its own blocked actions. The guard is a speed bump, not a sandbox: a determined command can dodge a
   pattern. Only connect it to Claude Code you would trust at the keyboard.
 - **Push.** Notifications go through a relay that holds the Apple push key. It receives the
   notification text and your device token, forwards them to Apple, and keeps neither.

@@ -162,6 +162,10 @@ def make_handler(hx: HanXin, token: str):
         def _json(self, code: int, data) -> None:
             body = json.dumps(data, ensure_ascii=False).encode()
             self.send_response(code)
+            if code >= 400:
+                # The request body may not have been read: don't reuse this connection.
+                self.send_header("Connection", "close")
+                self.close_connection = True
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -176,8 +180,12 @@ def make_handler(hx: HanXin, token: str):
             self.wfile.write(data)
 
         def _body(self) -> dict:
-            n = int(self.headers.get("Content-Length") or 0)
-            if not n or n > 24 * 1024 * 1024:        # a 15 MB file in base64 fits
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if n <= 0 or n > 24 * 1024 * 1024:       # a 15 MB file in base64 fits
+                self.close_connection = True
                 return {}
             try:
                 data = json.loads(self.rfile.read(n).decode())
@@ -264,7 +272,7 @@ def make_handler(hx: HanXin, token: str):
             body = self._body()
             try:
                 if url.path == "/api/chat":
-                    return self._chat((body.get("text") or "").strip(), voice=bool(body.get("voice")),
+                    return self._chat(str(body.get("text") or "").strip(), voice=bool(body.get("voice")),
                                       spoken=bool(body.get("spoken")))
                 if url.path == "/api/chat/clear":
                     ok, info = hx.chat.clear_chat()
@@ -314,10 +322,12 @@ def make_handler(hx: HanXin, token: str):
                 if m:
                     return self._json(200, {"message": tk.reply(hx.ledger, int(m[1]), body.get("text") or "continue", hx.cfg)})
                 if url.path == "/api/events":
-                    if not body.get("text"):
+                    if not isinstance(body.get("text"), str) or not body["text"].strip():
                         return self._json(400, {"error": "text required"})
-                    used = hx.notifier.deliver(body["text"], body.get("id"), tier=body.get("tier"),
-                                               actions=body.get("actions"))
+                    actions = body.get("actions") if isinstance(body.get("actions"), dict) else None
+                    event_id = body.get("id") if isinstance(body.get("id"), str) else None
+                    tier = body.get("tier") if isinstance(body.get("tier"), str) else None
+                    used = hx.notifier.deliver(body["text"], event_id, tier=tier, actions=actions)
                     return self._json(200, {"channel": used})
                 if url.path == "/api/device":
                     if not body.get("token"):
@@ -326,8 +336,8 @@ def make_handler(hx: HanXin, token: str):
                     return self._json(200, {"ok": True})
                 if url.path == "/api/channel":
                     return self._json(200, CHANNEL)      # there is only one channel: the app
-            except ValueError as e:
-                return self._json(400, {"error": str(e)})
+            except (ValueError, TypeError, AttributeError) as e:     # malformed input
+                return self._json(400, {"error": str(e)[:200]})
             self._json(404, {"error": "not found"})
 
         # --- streaming chat ------------------------------------------------

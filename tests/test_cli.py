@@ -57,6 +57,9 @@ def test_task_cli_dispatch_list_show(tmp_path, capsys, monkeypatch):
     cli.main(["task", "show", "1"])
     assert json.loads(capsys.readouterr().out)["prompt"] == "write hello.txt"
     assert tk.Ledger().get(1)["state"] == tk.QUEUED
+    tk.Ledger().update(1, {"state": tk.WAITING, "approval": tk.PENDING_PREFIX + "Bash:git push"})
+    assert cli.main(["task", "reply", "1", "/approve"]) == 1      # the model can't approve via the CLI
+    assert tk.Ledger().get(1)["approval"].startswith(tk.PENDING_PREFIX)
 
 
 def test_uninstall_refuses_folders_that_are_not_hanxin(monkeypatch, tmp_path, capsys):
@@ -70,6 +73,9 @@ def test_uninstall_refuses_folders_that_are_not_hanxin(monkeypatch, tmp_path, ca
 def test_uninstall_removes_hanxin_home(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "LABELS", ("dev.jamesai.hanxin.test-does-not-exist",))
     config.save({"token": "t"})
+    assert cli.main(["uninstall", "--yes"]) == 1            # config alone in a non-.hanxin folder: refused
+    (config.home() / "app" / "hanxin").mkdir(parents=True)
+    (config.home() / "app" / "hanxin" / "server.py").write_text("")
     assert config.home().exists()
     assert cli.main(["uninstall", "--yes"]) == 0
     assert not config.home().exists()

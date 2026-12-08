@@ -253,3 +253,32 @@ def test_translated_labels_from_a_real_run_are_still_read():
     assert wk.extract_todo(text) == ""
     assert wk.extract_todo("【回报】\n摘要：好了\n需要你做的：重启一下") == "重启一下"
     assert "exactly as written" in wk.task_context({"lang": "zh"})
+
+
+def test_worker_start_failure_marks_failed_and_notifies(worker, tmp_path, monkeypatch):
+    w, sent = worker
+    n = tk.dispatch(w.ledger, "t", str(tmp_path), "x")
+
+    def boom(*a, **k):
+        raise PermissionError("Operation not permitted")
+    monkeypatch.setattr(wk.subprocess, "Popen", boom)
+    w.tick()
+    assert w.ledger.get(n)["state"] == tk.FAILED and "could not start" in sent[-1][0]
+
+
+def test_worker_runs_one_task_per_folder(worker, tmp_path, monkeypatch):
+    w, _ = worker
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir(); b.mkdir()
+    started = []
+    monkeypatch.setattr(w, "start", lambda task: started.append(task["number"]))
+    for d in (a, a, b):
+        tk.dispatch(w.ledger, "t", str(d), "x")
+    w.tick()
+    assert started == [1, 3]
+
+
+def test_attachable_survives_symlink_loops(tmp_path):
+    loop = tmp_path / "loop.png"
+    loop.symlink_to(loop)
+    assert wk.attachable(loop, str(tmp_path)) is False
