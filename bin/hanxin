@@ -1,0 +1,5 @@
+#!/bin/bash
+# Run the hanxin CLI straight from a checkout (development). Installed copies use
+# ~/.hanxin/bin/hanxin, which install.sh writes with absolute paths.
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+exec "${HANXIN_PYTHON:-/usr/bin/python3}" "$DIR/hanxin/cli.py" "$@"
