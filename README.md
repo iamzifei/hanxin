@@ -58,6 +58,16 @@ access token.
 In the chat you can also send `/new` (fresh conversation), `/tasks`, `/model sonnet`,
 `/plan <task>` then `/go`, and `#12 <text>` to reply to background task 12. `/help` lists them.
 
+## Team board (optional)
+
+If your team uses [Orbit](https://orbitboard.app), Han Xin can post to it as you:
+
+1. In Orbit, open Settings → AI access (`orbitboard.app/settings/agents`) and make a key.
+2. In the app: Settings → Team board → paste the key → Connect. (Or on the Mac: `hanxin team connect <key>` then `hanxin restart`.)
+3. Long-press any message → **Post to team**. Han Xin finds the right card and adds it as your comment; a decision someone else must make becomes a pending item for them.
+
+Han Xin reads the board whenever it helps, but writes only when you ask. Your conversations stay on your Mac; nothing goes to the team that you did not tell it to post. `hanxin team disconnect` removes the key.
+
 ## How it works
 
 | Piece | What it does |

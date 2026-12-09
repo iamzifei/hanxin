@@ -56,6 +56,7 @@ import config  # noqa: E402
 import notify as nt  # noqa: E402
 import presence  # noqa: E402
 import tasks as tk  # noqa: E402
+import team  # noqa: E402
 
 HEARTBEAT_S = 15          # SSE comment so the phone's connection is not idle-closed
 CHANNEL = {"mode": "app", "last": "app", "current": "app"}
@@ -227,6 +228,8 @@ def make_handler(hx: HanXin, token: str):
                 return
             if not self._gate():
                 return
+            if url.path == "/api/team":
+                return self._json(200, team.status(hx.cfg))
             if url.path == "/api/chat/history":
                 return self._json(200, ch.read_chat(self._int(q, "limit", 100)))
             if url.path == "/api/tasks":
@@ -295,6 +298,16 @@ def make_handler(hx: HanXin, token: str):
                                                                   "批准要在 App 里点，或点通知上的「批准」")})
                     hx.chat_async(text)
                     return self._json(202, {"ok": True})
+                if url.path == "/api/team":
+                    # Connect the team's Orbit board (token checked against Orbit first);
+                    # {"token": ""} disconnects.
+                    tok = str(body.get("token") or "").strip()
+                    if not tok:
+                        return self._json(200, team.disconnect(hx.cfg))
+                    try:
+                        return self._json(200, team.connect(hx.cfg, tok, str(body.get("url") or team.DEFAULT_ORBIT)))
+                    except ValueError as e:
+                        return self._json(422, {"error": str(e)[:200]})
                 if url.path == "/api/upload":
                     f = aa.save_upload(body.get("data") or "", body.get("ext") or "")
                     return self._json(200, {"name": f.name, "path": str(f)})

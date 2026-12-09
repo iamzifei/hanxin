@@ -33,6 +33,7 @@ from pathlib import Path
 
 import config
 import guard
+import team
 import tasks as tk
 
 CLAUDE_TIMEOUT_S = 30 * 60      # one turn may do real work; cap it at 30 min
@@ -319,7 +320,11 @@ class Chat:
                 return self.stopped_answer()
             args = [self.claude, "-p", safe_prompt(text), "--output-format", "stream-json", "--verbose",
                     "--include-partial-messages", "--permission-mode", mode,
-                    "--settings", guard_settings(), "--append-system-prompt", context or system_prompt(self.cfg)]
+                    "--settings", guard_settings(), "--append-system-prompt",
+                    (context or system_prompt(self.cfg)) + (team.TEAM_RULES if team.orbit_conf(self.cfg) else "")]
+            mcp = team.mcp_config_file(self.cfg)     # the team's Orbit board, when connected
+            if mcp:
+                args += ["--mcp-config", str(mcp)]
             if model:
                 args += ["--model", model]
             if attempt == "resume":

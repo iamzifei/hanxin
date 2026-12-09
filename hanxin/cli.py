@@ -29,6 +29,7 @@ from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 import tasks as tk  # noqa: E402
+import team  # noqa: E402
 
 LABELS = ("dev.jamesai.hanxin.server", "dev.jamesai.hanxin.worker")
 TAILSCALE_CLIS = ("tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
@@ -284,6 +285,19 @@ def cmd_task(args) -> int:
     return 0
 
 
+def cmd_team(args) -> int:
+    cfg = config.load()
+    try:
+        st = (team.connect(cfg, args.token) if args.action == "connect" else
+              team.disconnect(cfg) if args.action == "disconnect" else team.status(cfg))
+    except ValueError as e:
+        print(f"Not connected: {e}")
+        return 1
+    print(("Connected to Orbit: " + ", ".join(st["projects"]) if st["connected"] else "Not connected to a team board.")
+          + ("\nRestart to apply: hanxin restart" if args.action != "status" else ""))
+    return 0
+
+
 def main(argv: list | None = None) -> int:
     ap = argparse.ArgumentParser(prog="hanxin", description="Han Xin: drive Claude Code on this Mac from your iPhone.")
     sub = ap.add_subparsers(dest="cmd")
@@ -308,9 +322,12 @@ def main(argv: list | None = None) -> int:
     r = tsub.add_parser("reply")
     r.add_argument("number", type=int)
     r.add_argument("text")
+    tm = sub.add_parser("team", help="connect a team's Orbit board (optional)")
+    tm.add_argument("action", choices=["connect", "disconnect", "status"])
+    tm.add_argument("token", nargs="?", default="", help="Orbit personal access token (Orbit → Settings → AI access)")
     args = ap.parse_args(argv)
     handlers = {"pair": cmd_pair, "status": cmd_status, "logs": cmd_logs, "restart": cmd_restart,
-                "uninstall": cmd_uninstall, "task": cmd_task}
+                "uninstall": cmd_uninstall, "task": cmd_task, "team": cmd_team}
     if args.cmd not in handlers:
         ap.print_help()
         return 0
