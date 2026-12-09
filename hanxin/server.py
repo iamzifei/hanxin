@@ -11,6 +11,7 @@ API (JSON unless noted)
   GET  /api/chat/history?limit=100         the transcript the app shows
   POST /api/chat {"text","voice","spoken"} text/event-stream: queued / text / tool / done
   POST /api/chat/async {"text"}            202 at once; the answer arrives as a push
+  POST /api/chat/cancel                    stop the running turn (its answer becomes "(Stopped.)")
   POST /api/chat/clear                     archive the transcript, next turn starts fresh (409 mid-turn)
   GET  /api/tasks                          recent background tasks
   GET  /api/tasks/<n>                      one task (+ its history)
@@ -276,6 +277,8 @@ def make_handler(hx: HanXin, token: str):
                 if url.path == "/api/chat":
                     return self._chat(str(body.get("text") or "").strip(), voice=bool(body.get("voice")),
                                       spoken=bool(body.get("spoken")))
+                if url.path == "/api/chat/cancel":
+                    return self._json(200, {"ok": True, "stopped": hx.chat.cancel_turn()})
                 if url.path == "/api/chat/clear":
                     ok, info = hx.chat.clear_chat()
                     return self._json(200, {"ok": True, "archived": info}) if ok else self._json(409, {"error": info})

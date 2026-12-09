@@ -256,7 +256,7 @@ def test_prompt_starting_with_dash_is_not_an_option():
 def test_approved_turn_gets_a_one_use_ticket(tmp_path, monkeypatch):
     seen = {}
 
-    def fake_stream(args, env, cwd, on_event=None, log=print):
+    def fake_stream(args, env, cwd, on_event=None, log=print, **_):
         seen["env"] = env
         return {"result": "ok", "session_id": "S"}, 0, ""
     monkeypatch.setattr(ch, "stream_claude", fake_stream)
@@ -287,3 +287,43 @@ def test_protected_files_follow_a_custom_hanxin_home(monkeypatch):
     assert guard.check("Bash", {"command": "cat /opt/hx-test/config.json"})
     assert guard.check("Read", {"file_path": "/opt/hx-test/state/tasks.db"})
     assert guard.check("Read", {"file_path": "/opt/hx-test/state/uploads/a.jpg"}) is None
+
+
+# --- stop a running turn (the app's stop button, like Esc in Claude Code) ----------------
+
+def _fake_claude(tmp_path, body):
+    script = tmp_path / "fake_claude.py"
+    script.write_text(body)
+    wrapper = tmp_path / "fake-claude-bin"
+    wrapper.write_text(f"#!/bin/sh\nexec {sys.executable} {script}\n")
+    wrapper.chmod(0o755)
+    return str(wrapper)
+
+
+def test_cancel_stops_the_running_turn_and_keeps_the_session(chat, tmp_path):
+    import threading
+    chat.claude = _fake_claude(tmp_path, "import time\ntime.sleep(60)\n")
+    ch.session_file().parent.mkdir(parents=True, exist_ok=True)
+    ch.session_file().write_text("keep-me")
+    out = {}
+    t = threading.Thread(target=lambda: out.update(chat.respond("big job")))
+    t.start()
+    for _ in range(100):
+        if chat.current_proc is not None:
+            break
+        time.sleep(0.05)
+    assert chat.current_proc is not None
+    started = time.time()
+    assert chat.cancel_turn() is True
+    t.join(timeout=10)
+    assert not t.is_alive() and time.time() - started < 5
+    assert out["answer"] == "(Stopped.)"
+    assert ch.session_file().read_text() == "keep-me"    # no "fresh" retry
+    assert chat.current_proc is None
+
+
+def test_cancel_when_idle_and_no_leak_into_next_turn(chat, tmp_path):
+    assert chat.cancel_turn() is False
+    chat.cancelled.set()
+    chat.claude = _fake_claude(tmp_path, "import json\nprint(json.dumps({'type':'result','result':'done','session_id':'S1','is_error':False}))\n")
+    assert chat.respond("next")["answer"] == "done"

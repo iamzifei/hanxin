@@ -177,10 +177,17 @@ def parse_stream_line(line: str):
     return None, None
 
 
-def stream_claude(args: list, env: dict, cwd: Path, on_event=None, log=print):
-    """Run claude, feeding progress to on_event. Returns (result dict or None, rc, stderr)."""
+def stream_claude(args: list, env: dict, cwd: Path, on_event=None, log=print, on_start=None,
+                  cancelled: threading.Event | None = None):
+    """Run claude, feeding progress to on_event. Returns (result dict or None, rc, stderr).
+
+    on_start(proc) gets the process as soon as it runs, so the user can stop the turn
+    (Chat.cancel_turn kills it and sets `cancelled`); rc is then "cancelled".
+    """
     p = subprocess.Popen(args, cwd=str(cwd), text=True, stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, bufsize=1)
+    if on_start:
+        on_start(p)
     killed = threading.Event()
 
     def kill() -> None:
@@ -206,6 +213,8 @@ def stream_claude(args: list, env: dict, cwd: Path, on_event=None, log=print):
     finally:
         timer.cancel()
     drain.join(timeout=5)
+    if cancelled is not None and cancelled.is_set():
+        return None, "cancelled", ""
     if killed.is_set():
         return None, "timeout", ""
     return result, rc, "".join(errbuf)
@@ -268,6 +277,9 @@ class Chat:
         self.cfg, self.log = cfg, log
         self.claude = config.claude_bin(cfg)
         self.turn_lock = threading.Lock()
+        # The running turn's claude process and the "stop pressed" flag (cancel_turn).
+        self.current_proc: subprocess.Popen | None = None
+        self.cancelled = threading.Event()
         self._ledger = ledger
 
     def ledger(self) -> tk.Ledger:
@@ -303,6 +315,8 @@ class Chat:
         for attempt in ("resume", "fresh"):
             if attempt == "resume" and not session:
                 continue                 # no session yet: go straight to fresh
+            if self.cancelled.is_set():  # stopped before claude even started
+                return self.stopped_answer()
             args = [self.claude, "-p", safe_prompt(text), "--output-format", "stream-json", "--verbose",
                     "--include-partial-messages", "--permission-mode", mode,
                     "--settings", guard_settings(), "--append-system-prompt", context or system_prompt(self.cfg)]
@@ -310,7 +324,14 @@ class Chat:
                 args += ["--model", model]
             if attempt == "resume":
                 args += ["--resume", session]
-            out, rc, err = stream_claude(args, env, cwd, on_event, log=self.log)
+            try:
+                out, rc, err = stream_claude(args, env, cwd, on_event, log=self.log,
+                                             on_start=self._set_proc, cancelled=self.cancelled)
+            finally:
+                self.current_proc = None
+            if rc == "cancelled":
+                # Never retry as "fresh": that would throw away the conversation's session.
+                return self.stopped_answer()
             if rc == "timeout":
                 return config.t(self.cfg, f"This turn ran for over {CLAUDE_TIMEOUT_S // 60} minutes, so I stopped it. "
                                           "Try a smaller step, or dispatch it as a background task.",
@@ -367,6 +388,26 @@ class Chat:
         return config.t(self.cfg, f"OK, using {arg} until you send /model default.",
                         f"好，之后都用 {arg}，直到你发 /model default。")
 
+    def stopped_answer(self) -> str:
+        return config.t(self.cfg, "(Stopped.)", "（已停下。）")
+
+    def _set_proc(self, proc) -> None:
+        self.current_proc = proc
+        if self.cancelled.is_set():      # stop arrived while claude was starting
+            proc.kill()
+
+    def cancel_turn(self) -> bool:
+        """Stop the turn running now (the app's stop button, like Esc in Claude Code).
+        Kills its claude process; the turn answers stopped_answer(). Returns False when idle."""
+        if not self.turn_lock.locked():
+            return False
+        self.cancelled.set()
+        p = self.current_proc
+        if p is not None and p.poll() is None:
+            p.kill()
+        self.log("turn stopped by the user")
+        return True
+
     def clear_chat(self):
         """Clear the chat shown in the app: the transcript is moved to state/chat-archive/
         (kept, not deleted) and the Claude session is dropped, so what Han Xin remembers
@@ -395,6 +436,7 @@ class Chat:
                 spoken: bool = False) -> dict:
         """Answer one message. Returns {"answer", "blocked": {reason, key} | None, "options"}."""
         with self.turn_lock:
+            self.cancelled.clear()       # a stop is for the turn it was pressed in
             append_chat("james", text, source)
             result = self._respond(text, on_event, voice, spoken or voice)
             append_chat("enzo", result["answer"], source)

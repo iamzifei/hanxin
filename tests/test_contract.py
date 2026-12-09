@@ -161,6 +161,7 @@ def test_every_endpoint_decodes_like_the_app(live):
         ("GET", "/api/collab", None, COLLAB_RESPONSE),
         ("POST", "/api/activity", {"token": "t", "kind": "start", "sandbox": False}, OK_RESULT),
         ("POST", "/api/chat/clear", {}, OK_RESULT),
+        ("POST", "/api/chat/cancel", {}, OK_RESULT),
     ]
     for method, path, body, schema in cases:
         check(json.loads(call(method, path, body)), schema, f"{method} {path}")
