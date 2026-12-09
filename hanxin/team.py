@@ -115,3 +115,32 @@ def status(cfg: dict) -> dict:
     t = orbit_conf(cfg)
     return {"connected": bool(t), "url": (t or {}).get("orbit_url") or DEFAULT_ORBIT,
             "projects": (t or {}).get("projects") or []}
+
+
+def card_detail(cfg: dict, card_id: str, opener=urllib.request.urlopen) -> dict:
+    """One Orbit card in full for the app's card page (read-only): the card, checklist,
+    comments with names, recent history with names, and the web link. Raises ValueError
+    when the board isn't connected or Orbit refuses."""
+    t = orbit_conf(cfg)
+    if not t:
+        raise ValueError("team board not connected")
+    url, tok = t.get("orbit_url", DEFAULT_ORBIT).rstrip("/"), t["orbit_token"]
+    raw = _call(url, tok, "get_card", {"cardId": card_id}, opener)
+    card = raw.get("card") or {}
+    pid = card.get("projectId", "")
+    names = {}
+    history = []
+    if pid:
+        for m in _call(url, tok, "list_members", {"projectId": pid}, opener).get("members") or []:
+            names[m.get("id")] = m.get("name")
+        page = _call(url, tok, "list_activity", {"projectId": pid, "cardId": card_id, "limit": 40}, opener)
+        for a in page.get("activities") or []:
+            history.append({"at": a.get("at", ""), "who": names.get(a.get("actor"), a.get("actor", "")),
+                            "verb": a.get("verb", ""), "metadata": a.get("metadata") or {}})
+    comments = raw.get("comments") or []
+    for c in comments:
+        if isinstance(c.get("author"), str):
+            c["author"] = {"id": c["author"], "name": names.get(c["author"], c["author"])}
+    return {"card": card, "checklist": raw.get("checklist") or [], "comments": comments,
+            "attachments": raw.get("attachments") or [], "relations": raw.get("relations") or {},
+            "history": history, "url": url + "/t/" + card_id}

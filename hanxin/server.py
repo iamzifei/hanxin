@@ -18,6 +18,8 @@ API (JSON unless noted)
   POST /api/tasks/<n>/reply {"text"}       follow-up into a task, or "/批准" to approve its blocked action
   GET  /api/troops                         Claude Code windows open on this Mac (read-only) + summary
   GET  /api/troops/<session_id>            one window and its last turns
+  GET  /api/troops/<session_id>/page?before=&limit=  the whole conversation, page by page (with tool steps)
+  GET  /api/orbit/cards/<id>               one card of the connected team board, in full
   GET  /api/events?limit=50                notifications, newest first
   POST /api/events {"id","text","tier"}    store / push one notification (local tools)
   GET  /api/search?q=                      chat + windows + notifications
@@ -247,6 +249,20 @@ def make_handler(hx: HanXin, token: str):
             if url.path == "/api/troops":
                 rows = hx.troops()
                 return self._json(200, {"troops": rows, "summary": aa.summary(rows, hx.ledger.active(), hx.cfg)})
+            m = re.fullmatch(r"/api/troops/([0-9a-f-]{8,64})/page", url.path)
+            if m:
+                t = presence.find_transcript(m[1])
+                if not t:
+                    return self._json(404, {"error": "no such conversation"})
+                before = q.get("before", [""])[0]
+                limit = max(5, min(100, self._int(q, "limit", 30)))
+                return self._json(200, presence.read_page(t, int(before) if before.isdigit() else None, limit))
+            m = re.fullmatch(r"/api/orbit/cards/([A-Za-z0-9]{1,12}-\d{1,6})", url.path)
+            if m:
+                try:
+                    return self._json(200, team.card_detail(hx.cfg, m[1]))
+                except (ValueError, OSError) as e:
+                    return self._json(404 if "not connected" in str(e) else 502, {"error": str(e)[:200]})
             m = re.fullmatch(r"/api/troops/([0-9a-f-]{8,64})", url.path)
             if m:
                 row = hx.troop(m[1], self._int(q, "turns", 8))

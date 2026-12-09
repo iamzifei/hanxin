@@ -16,6 +16,7 @@ import json
 import os
 import re
 from pathlib import Path
+from typing import Optional
 
 
 def claude_home() -> Path:
@@ -130,6 +131,86 @@ def read_turns(session_id: str, turns: int = 8) -> list:
         if text and not text.startswith("<"):
             msgs.append({"role": e["type"], "text": text[-2000:], "ts": str(e.get("timestamp", ""))})
     return msgs[-max(1, turns):]
+
+
+# --- The whole conversation, page by page, for the app's conversation page ------------------
+# (same as the full server's enzo_rex.read_page; keep the two in step)
+
+PAGE_CHUNK = 1024 * 1024           # read the transcript backwards in 1 MB steps
+MAX_ENTRY = 20000                  # one message longer than this is cut (marked "cut")
+
+
+def _tool_line(block: dict) -> str:
+    """One line saying what a tool call did: the command run, the file read or changed, …"""
+    name, inp = block.get("name", "?"), block.get("input") or {}
+    for key in ("command", "file_path", "path", "pattern", "url", "description", "query", "prompt"):
+        if inp.get(key):
+            return f"{name}: {' '.join(str(inp[key]).split())[:300]}"
+    return f"{name}: {json.dumps(inp, ensure_ascii=False)[:200]}"
+
+
+def _entries(e: dict) -> list[dict]:
+    """What one transcript line contributes to the page: user / assistant text, tool steps, and
+    tool errors. Thinking, tool output and meta lines are left out."""
+    if e.get("type") not in ("user", "assistant") or e.get("isMeta"):
+        return []
+    ts, content = e.get("timestamp", ""), (e.get("message") or {}).get("content")
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content if isinstance(content, list) else []
+    out = []
+    for b in blocks:
+        if not isinstance(b, dict):
+            continue
+        if b.get("type") == "text":
+            t = (b.get("text") or "").strip()
+            if t and not t.startswith("<"):
+                out.append({"role": e["type"], "text": t[:MAX_ENTRY], "cut": len(t) > MAX_ENTRY, "ts": ts})
+        elif b.get("type") == "tool_use":
+            out.append({"role": "tool", "text": _tool_line(b), "cut": False, "ts": ts})
+        elif b.get("type") == "tool_result" and b.get("is_error"):
+            c = b.get("content")
+            t = c if isinstance(c, str) else " ".join(x.get("text", "") for x in c or [] if isinstance(x, dict))
+            out.append({"role": "error", "text": " ".join(t.split())[:500], "cut": False, "ts": ts})
+    return out
+
+
+def read_page(path: Path, before: Optional[int] = None, limit: int = 30) -> dict:
+    """The `limit` latest entries that start before byte offset `before` (None = end of file).
+    Returns {"entries": oldest first, "before": offset for the next older page or None at the
+    start}. Reads backwards in chunks, so a long transcript costs only the page asked for."""
+    size = path.stat().st_size
+    end = size if before is None else min(before, size)
+    got: list[dict] = []                     # newest first while collecting
+    cursor, tail = end, b""
+    with path.open("rb") as f:
+        while cursor > 0 and len(got) < limit:
+            start = max(0, cursor - PAGE_CHUNK)
+            f.seek(start)
+            buf = f.read(cursor - start) + tail
+            lines = buf.split(b"\n")
+            # The first piece may be a partial line (unless we reached the start): keep it for later.
+            tail = lines.pop(0) if start > 0 else b""
+            offsets, off = [], start + len(tail) + (1 if start > 0 else 0)
+            for ln in lines:
+                offsets.append(off)
+                off += len(ln) + 1
+            cursor = start
+            for ln, at in zip(reversed(lines), reversed(offsets)):
+                if len(got) >= limit:
+                    return {"entries": list(reversed(got)), "before": at + len(ln) + 1}
+                if not ln.strip():
+                    continue
+                try:
+                    ev = json.loads(ln)
+                except json.JSONDecodeError:
+                    continue                 # the line being written right now
+                got.extend(reversed(_entries(ev)))
+            if start == 0:
+                return {"entries": list(reversed(got)), "before": None}
+            # Page full exactly at this chunk's first whole line: older pages start there.
+            # Otherwise loop: `tail` (the partial first line) is completed by the next chunk.
+            if len(got) >= limit:
+                return {"entries": list(reversed(got)), "before": offsets[0] if offsets else start}
+    return {"entries": list(reversed(got)), "before": None}
 
 
 def collect() -> list:
