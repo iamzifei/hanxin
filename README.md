@@ -68,6 +68,12 @@ If your team uses [Orbit](https://orbitboard.app), Han Xin can post to it as you
 
 Han Xin reads the board whenever it helps, but writes only when you ask. Your conversations stay on your Mac; nothing goes to the team that you did not tell it to post. `hanxin team disconnect` removes the key.
 
+Before answering about the team it reads the project brief (where things stand, each teammate's current state, decisions). Card links open in the app as a full card page (description, checklist, comments, history).
+
+## Open anything in full
+
+Tap any Claude Code window in the app to read the whole conversation, page by page: what was said, every step it ran (commands, files read or changed) and errors.
+
 ## How it works
 
 | Piece | What it does |
