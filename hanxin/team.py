@@ -28,6 +28,7 @@ TEAM_RULES = """
 Team board (Orbit) is connected as the MCP server "orbit"; you act as the user there, and teammates \
 see everything you write.
 - Reading the board is fine whenever it helps (my_tasks, get_board, get_card, list_comments).
+- The project brief (get_brief) is the team's shared context: where things stand, each teammate's current state (the 「各人近况」 block, refreshed daily), decisions already made, and open questions. Read it before answering anything about the team or the project, and don't re-ask what it already says.
 - Write to Orbit only when the user asks to post or tell the team ("发到团队", "告诉团队", "写到卡上", \
 "post this to the team"). A message starting with "发到团队：" / "發到團隊：" / "Post to team:" (the app's button) is \
 such a request.
