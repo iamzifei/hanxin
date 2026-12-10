@@ -52,11 +52,12 @@ Mac 的地址（有 Tailscale 用 Tailscale 的，否则用局域网地址）加
 
 ## 团队看板（可选）
 
-团队用 [Orbit](https://orbitboard.app) 的话，韩信可以用你的身份往上面写：
+团队用 [Orbit](https://orbitboard.app) 的话，韩信可以用你的身份往上面写。还没有 Orbit 账号？在 [orbitboard.app](https://orbitboard.app) 用邮箱收验证码就能注册，免费，进去就有一块自己的看板可以试。
 
 1. 在 Orbit 打开 `orbitboard.app/settings/agents`，「做一把新钥匙」。
 2. App 里：设置 → 团队看板 → 粘贴钥匙 → 连接。（或者在 Mac 上 `hanxin team connect <钥匙>`，再 `hanxin restart`。）
 3. 长按任意一条消息 →「发到团队」。韩信找到对应的卡，以你的名义留言；要别人拍板的事写成交给那个人的待定。
+4. 派活给队友：说一句「让阿青周五前把筛选做了」，韩信拟好卡片（标题、做完长什么样、截止、交给谁），App 里出现草稿和「建卡」按钮。你点了才写进看板、通知阿青；卡片做完韩信会告诉你。一段话拆出好几张卡，可以一键全建。
 
 韩信需要时会读看板，但只在你开口时才写。你的对话留在你自己的 Mac 上，你没让发的一个字都不会到团队。`hanxin team disconnect` 删掉钥匙。
 

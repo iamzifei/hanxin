@@ -60,11 +60,12 @@ In the chat you can also send `/new` (fresh conversation), `/tasks`, `/model son
 
 ## Team board (optional)
 
-If your team uses [Orbit](https://orbitboard.app), Han Xin can post to it as you:
+If your team uses [Orbit](https://orbitboard.app), Han Xin can post to it as you. No Orbit account yet? Sign up at [orbitboard.app](https://orbitboard.app) with your email and a code (free); you get a board of your own to try.
 
 1. In Orbit, open Settings → AI access (`orbitboard.app/settings/agents`) and make a key.
 2. In the app: Settings → Team board → paste the key → Connect. (Or on the Mac: `hanxin team connect <key>` then `hanxin restart`.)
 3. Long-press any message → **Post to team**. Han Xin finds the right card and adds it as your comment; a decision someone else must make becomes a pending item for them.
+4. Hand work to a teammate: say "give the filter to Ann by Friday". Han Xin drafts the card (title, what done looks like, due date, who); the app shows the draft with **Create**. Only your tap puts it on the board and notifies Ann, and Han Xin tells you when the card is done. Several cards from one message come as one batch you can create in one tap.
 
 Han Xin reads the board whenever it helps, but writes only when you ask. Your conversations stay on your Mac; nothing goes to the team that you did not tell it to post. `hanxin team disconnect` removes the key.
 

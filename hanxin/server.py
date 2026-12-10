@@ -20,6 +20,10 @@ API (JSON unless noted)
   GET  /api/troops/<session_id>            one window and its last turns
   GET  /api/troops/<session_id>/page?before=&limit=  the whole conversation, page by page (with tool steps)
   GET  /api/orbit/cards/<id>               one card of the connected team board, in full
+  GET  /api/handoffs                       card drafts for teammates and the cards made from them
+  POST /api/handoffs/<P3>/confirm|drop     create the Orbit card from a draft (idempotent) / drop it;
+                                           confirm takes {"assignee","why"} to switch the person
+  POST /api/handoffs/batch/<name>/confirm  every waiting draft of one batch becomes a card
   GET  /api/events?limit=50                notifications, newest first
   POST /api/events {"id","text","tier"}    store / push one notification (local tools)
   GET  /api/search?q=                      chat + windows + notifications
@@ -54,6 +58,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import appapi as aa  # noqa: E402
 import chat as ch  # noqa: E402
+import handoff as ho  # noqa: E402
 import config  # noqa: E402
 import notify as nt  # noqa: E402
 import presence  # noqa: E402
@@ -90,6 +95,7 @@ class HanXin:
         self.store = self.notifier.store
         self.activity = aa.ActivityPusher(self.store, self.notifier.pusher, log=log, cfg=cfg)
         self.machine = config.this_machine()
+        self.handoffs = ho.Handoffs(cfg)          # card drafts → the user's 建卡 → Orbit
         self._troops = (0.0, [])
         self._troops_lock = threading.Lock()
 
@@ -244,6 +250,8 @@ def make_handler(hx: HanXin, token: str):
                 return self._json(200, hx.store.recent(self._int(q, "limit", 50)))
             if url.path == "/api/channel":
                 return self._json(200, CHANNEL)
+            if url.path == "/api/handoffs":
+                return self._json(200, hx.handoffs.list())
             if url.path == "/api/collab":
                 return self._json(200, {"items": [], "problems": []})
             if url.path == "/api/troops":
@@ -324,6 +332,26 @@ def make_handler(hx: HanXin, token: str):
                         return self._json(200, team.connect(hx.cfg, tok, str(body.get("url") or team.DEFAULT_ORBIT)))
                     except ValueError as e:
                         return self._json(422, {"error": str(e)[:200]})
+                m = re.fullmatch(r"/api/handoffs/batch/([^/]{1,80})/confirm", url.path)
+                if m:
+                    try:
+                        return self._json(200, hx.handoffs.confirm_batch(unquote(m[1])))
+                    except ho.HandoffError as e:
+                        return self._json(422, {"error": str(e)})
+                    except Exception as e:                # Orbit down: the drafts stay, try again later
+                        log(f"handoff batch failed: {e!r}")
+                        return self._json(502, {"error": "Orbit 没接上，草稿还在，过一会儿再点"})
+                m = re.fullmatch(r"/api/handoffs/(P\d+)/(confirm|drop)", url.path)
+                if m:
+                    try:
+                        item = (hx.handoffs.confirm(m[1], body.get("assignee") or None, str(body.get("why") or ""))
+                                if m[2] == "confirm" else hx.handoffs.drop(m[1]))
+                        return self._json(200, item)
+                    except ho.HandoffError as e:
+                        return self._json(422, {"error": str(e)})
+                    except Exception as e:
+                        log(f"handoff {m[1]} {m[2]} failed: {e!r}")
+                        return self._json(502, {"error": "Orbit 没接上，草稿还在，过一会儿再点"})
                 if url.path == "/api/upload":
                     f = aa.save_upload(body.get("data") or "", body.get("ext") or "")
                     return self._json(200, {"name": f.name, "path": str(f)})
@@ -441,6 +469,10 @@ def main() -> int:
             except Exception as e:
                 log(f"flush failed: {e!r}")
             hx.refresh_activity()
+            try:                                  # cards handed to teammates that got done
+                hx.handoffs.poll(lambda text, eid: hx.notifier.deliver(text, eid, tier="info", meta={"kind": "handoff"}))
+            except Exception as e:
+                log(f"handoff watch failed: {e!r}")
     threading.Thread(target=housekeeping, daemon=True).start()
     log(f"server up pid={os.getpid()} port={port} workdir={config.workdir(cfg)}")
     httpd.serve_forever()

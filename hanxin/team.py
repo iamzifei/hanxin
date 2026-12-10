@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import urllib.request
 from pathlib import Path
 from typing import Optional
@@ -40,6 +41,27 @@ a pending item for that person (add_pending with deciderId), not a comment.
 secrets, money figures, or anything from other conversations the user did not ask to share.
 - Moving a card or marking it done: only when the user says so.
 """
+
+
+HANDOFF_RULES = """
+- Handing work to a PERSON on the team ("让阿青周五前把筛选做了", "give the filter to Ann by Friday"): \
+never call create_card yourself; a card is seen by others, so the user confirms it first. Make a draft:
+    {cli} handoff propose --project <project name> --assignee <teammate> --title "<card title>" \\
+        [--due YYYY-MM-DD] [--column <column name>] [--reason "<why this person>"] [--batch <name>] <<'DESC'
+    <what to do, what done looks like, links: written for the teammate to read>
+    DESC
+  It prints a marker like 〔待建卡片 P3〕. Put that marker in your answer exactly as printed; the app shows \
+the draft under it with a 建卡 (create) button. Turn relative dates ("周五") into YYYY-MM-DD. \
+Several cards cut from one message or meeting: give them the same --batch so the app can create them in one tap. \
+If the project has a card template, `{cli} handoff template --project <name>` prints it; fill it in. \
+If propose refuses (unknown person, a file path or secret in the text), fix it and try again, or ask.
+"""
+
+
+def rules() -> str:
+    """Team rules for a turn when the board is connected: reading, posting, and handing work out."""
+    cli = shlex.quote(str(config.cli_path()))
+    return TEAM_RULES + HANDOFF_RULES.replace("{cli}", cli)
 
 
 def orbit_conf(cfg: dict) -> Optional[dict]:

@@ -298,6 +298,29 @@ def cmd_team(args) -> int:
     return 0
 
 
+def cmd_handoff(args) -> int:
+    """Card drafts for teammates (run by Han Xin inside a turn); the user creates them in the app."""
+    import handoff as ho
+    h = ho.Handoffs()
+    try:
+        if args.handoff_cmd == "propose":
+            desc = args.description if args.description is not None else sys.stdin.read()
+            item = h.propose(args.project, args.title, args.assignee, desc, due=args.due,
+                             column=args.column, reason=args.reason or "", batch=args.batch)
+            print(f"{ho.MARK.format(id=item['id'])} Draft for {item['assignee']['name']} in "
+                  f"{item['projectName']} / {item['columnName']}: {item['title']}. "
+                  "Nothing is in Orbit yet; the user creates it from the app.")
+        elif args.handoff_cmd == "template":
+            print(h.template(args.project) or "(this project has no card template)")
+        else:
+            for item in h.list():
+                print(f"{item['id']} {item['state']:9} {item['projectName']} · {item['assignee']['name']} · {item['title']}")
+    except ho.HandoffError as e:
+        print(f"Not drafted: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv: list | None = None) -> int:
     ap = argparse.ArgumentParser(prog="hanxin", description="Han Xin: drive Claude Code on this Mac from your iPhone.")
     sub = ap.add_subparsers(dest="cmd")
@@ -325,9 +348,24 @@ def main(argv: list | None = None) -> int:
     tm = sub.add_parser("team", help="connect a team's Orbit board (optional)")
     tm.add_argument("action", choices=["connect", "disconnect", "status"])
     tm.add_argument("token", nargs="?", default="", help="Orbit personal access token (Orbit → Settings → AI access)")
+    ho_p = sub.add_parser("handoff", help="card drafts for teammates (created from the app)")
+    hsub = ho_p.add_subparsers(dest="handoff_cmd", required=True)
+    pr = hsub.add_parser("propose")
+    pr.add_argument("--project", required=True)
+    pr.add_argument("--assignee", required=True)
+    pr.add_argument("--title", required=True)
+    pr.add_argument("--due")
+    pr.add_argument("--column")
+    pr.add_argument("--reason")
+    pr.add_argument("--batch")
+    pr.add_argument("--description", help="default: read from stdin")
+    tp = hsub.add_parser("template")
+    tp.add_argument("--project", required=True)
+    hsub.add_parser("list")
     args = ap.parse_args(argv)
     handlers = {"pair": cmd_pair, "status": cmd_status, "logs": cmd_logs, "restart": cmd_restart,
-                "uninstall": cmd_uninstall, "task": cmd_task, "team": cmd_team}
+                "uninstall": cmd_uninstall, "task": cmd_task, "team": cmd_team,
+                "handoff": cmd_handoff}
     if args.cmd not in handlers:
         ap.print_help()
         return 0
