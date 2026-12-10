@@ -148,7 +148,9 @@ def test_server_routes(orbit, tmp_path, monkeypatch):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
     try:
-        code, rows = req("/api/handoffs")
+        code, _ = req("/api/handoffs")                   # older apps: still "no handoffs here"
+        assert code == 404
+        code, rows = req("/api/handoffs?client=2")
         assert code == 200 and rows[0]["id"] == "P1"
         code, item = req("/api/handoffs/P1/confirm", {})
         assert code == 200 and item["state"] == "created"

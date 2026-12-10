@@ -251,6 +251,11 @@ def make_handler(hx: HanXin, token: str):
             if url.path == "/api/channel":
                 return self._json(200, CHANNEL)
             if url.path == "/api/handoffs":
+                # Apps before build 2026-12-10 took ANY answer here to mean "James's full
+                # server" and then hid the Team board settings. Only apps that say they
+                # know the difference (?client=2) get the drafts; older ones see 404 as before.
+                if parse_qs(url.query).get("client") != ["2"]:
+                    return self._json(404, {"error": "not found"})
                 return self._json(200, hx.handoffs.list())
             if url.path == "/api/collab":
                 return self._json(200, {"items": [], "problems": []})
